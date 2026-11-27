@@ -1,0 +1,15 @@
+{
+    "Servers": {
+        "1": {
+            "Group": "Servers",
+            "Name": "school-money-postgres",
+            "Host": "postgres",
+            "Port": 5432,
+            "MaintenanceDB": "school-money-db",
+            "Username": "postgresuser",
+            "Password": "postgrespassword",
+            "SSLMode": "prefer",
+            "Favorite": true
+        }
+    }
+}
