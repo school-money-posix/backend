@@ -1,7 +1,7 @@
 package api
 
-import "fmt"
+import "school-money-posix/backend/internal/server"
 
 func Run() {
-	fmt.Println("Hello api")
+	server.Run()
 }
