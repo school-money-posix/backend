@@ -46,6 +46,7 @@ type AuthConfig struct {
 	AccessTokenSecret string        `yaml:"access_token_secret"`
 	AccessTokenTTL    time.Duration `yaml:"access_token_ttl"`
 	RefreshTokenTTL   time.Duration `yaml:"refresh_token_ttl"`
+	CookieSecure      bool          `yaml:"cookie_secure"`
 }
 
 func Load(path string) (*Config, error) {

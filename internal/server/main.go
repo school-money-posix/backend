@@ -1,13 +1,18 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
 
+	"school-money-posix/backend/internal/cache"
+	"school-money-posix/backend/internal/cache/token"
 	"school-money-posix/backend/internal/config"
 	"school-money-posix/backend/internal/database"
 	"school-money-posix/backend/internal/database/user"
+	"school-money-posix/backend/internal/server/handlers/auth"
+	"school-money-posix/backend/internal/util"
 
 	"github.com/gin-gonic/gin"
 )
@@ -19,7 +24,17 @@ func Run(cfg *config.Config) error {
 	}
 	slog.Info("connected to database", "host", cfg.Database.Host, "port", cfg.Database.Port, "name", cfg.Database.Name)
 
+	rdb, err := cache.NewRedis(context.Background(), cfg.Redis)
+	if err != nil {
+		return fmt.Errorf("connect to redis: %w", err)
+	}
+	defer rdb.Close()
+	slog.Info("connected to redis", "addr", cfg.Redis.Addr())
+
 	userRepo := user.NewUserRepository(db)
+	refreshTokenRepo := token.NewRefreshTokenRepository(rdb, cfg.Auth.RefreshTokenTTL)
+	jwtManager := util.NewJWTManager([]byte(cfg.Auth.AccessTokenSecret), cfg.Auth.AccessTokenTTL)
+	authHandler := auth.NewHandler(userRepo, refreshTokenRepo, jwtManager, cfg.Auth)
 
 	r := gin.Default()
 
@@ -28,6 +43,8 @@ func Run(cfg *config.Config) error {
 			"message": "pong",
 		})
 	})
+
+	authHandler.RegisterRoutes(r)
 
 	addr := cfg.Server.Addr()
 	slog.Info("starting server", "addr", addr)

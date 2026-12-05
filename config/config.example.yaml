@@ -22,3 +22,4 @@ auth:
   access_token_secret: "replace-with-a-random-secret-of-at-least-32-bytes"
   access_token_ttl: 15m
   refresh_token_ttl: 168h
+  cookie_secure: false
