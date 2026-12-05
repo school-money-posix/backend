@@ -5,6 +5,7 @@ go 1.26.0
 require (
 	github.com/gin-gonic/gin v1.12.0
 	github.com/goccy/go-yaml v1.19.2
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/redis/go-redis/v9 v9.24.1
 	gorm.io/driver/postgres v1.6.3
 	gorm.io/gorm v1.31.2

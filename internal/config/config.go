@@ -43,7 +43,9 @@ type RedisConfig struct {
 }
 
 type AuthConfig struct {
-	RefreshTokenTTL time.Duration `yaml:"refresh_token_ttl"`
+	AccessTokenSecret string        `yaml:"access_token_secret"`
+	AccessTokenTTL    time.Duration `yaml:"access_token_ttl"`
+	RefreshTokenTTL   time.Duration `yaml:"refresh_token_ttl"`
 }
 
 func Load(path string) (*Config, error) {
@@ -120,6 +122,12 @@ func (c *Config) validate() error {
 	}
 	if c.Redis.DB < 0 {
 		errs = append(errs, errors.New("redis.db must not be negative"))
+	}
+	if len(c.Auth.AccessTokenSecret) < 32 {
+		errs = append(errs, errors.New("auth.access_token_secret must be at least 32 bytes"))
+	}
+	if c.Auth.AccessTokenTTL <= 0 {
+		errs = append(errs, errors.New("auth.access_token_ttl must be positive"))
 	}
 	if c.Auth.RefreshTokenTTL <= 0 {
 		errs = append(errs, errors.New("auth.refresh_token_ttl must be positive"))
