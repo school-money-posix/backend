@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/goccy/go-yaml"
 )
@@ -14,6 +15,8 @@ import (
 type Config struct {
 	Server   ServerConfig   `yaml:"server"`
 	Database DatabaseConfig `yaml:"database"`
+	Redis    RedisConfig    `yaml:"redis"`
+	Auth     AuthConfig     `yaml:"auth"`
 }
 
 type ServerConfig struct {
@@ -30,6 +33,17 @@ type DatabaseConfig struct {
 	SSLMode      string `yaml:"sslmode"`
 	MaxIdleConns int    `yaml:"max_idle_conns"`
 	MaxOpenConns int    `yaml:"max_open_conns"`
+}
+
+type RedisConfig struct {
+	Host     string `yaml:"host"`
+	Port     int    `yaml:"port"`
+	Password string `yaml:"password"`
+	DB       int    `yaml:"db"`
+}
+
+type AuthConfig struct {
+	RefreshTokenTTL time.Duration `yaml:"refresh_token_ttl"`
 }
 
 func Load(path string) (*Config, error) {
@@ -70,6 +84,10 @@ func (d DatabaseConfig) DSN() string {
 	return dsn.String()
 }
 
+func (r RedisConfig) Addr() string {
+	return net.JoinHostPort(r.Host, strconv.Itoa(r.Port))
+}
+
 func (c *Config) validate() error {
 	var errs []error
 
@@ -93,6 +111,18 @@ func (c *Config) validate() error {
 	}
 	if c.Database.MaxOpenConns <= 0 {
 		errs = append(errs, errors.New("database.max_open_conns must be positive"))
+	}
+	if c.Redis.Host == "" {
+		errs = append(errs, errors.New("redis.host is required"))
+	}
+	if c.Redis.Port <= 0 {
+		errs = append(errs, errors.New("redis.port must be positive"))
+	}
+	if c.Redis.DB < 0 {
+		errs = append(errs, errors.New("redis.db must not be negative"))
+	}
+	if c.Auth.RefreshTokenTTL <= 0 {
+		errs = append(errs, errors.New("auth.refresh_token_ttl must be positive"))
 	}
 
 	return errors.Join(errs...)

@@ -11,3 +11,12 @@ database:
   sslmode: disable
   max_idle_conns: 5
   max_open_conns: 50
+
+redis:
+  host: localhost
+  port: 6379
+  password: ""
+  db: 0
+
+auth:
+  refresh_token_ttl: 168h

@@ -14,7 +14,20 @@ services:
       start_period: 30s
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
 
+  redis:
+    container_name: school-money-redis
+    image: redis:8
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      interval: 10s
+      retries: 3
+      start_period: 10s
+      test: ["CMD", "redis-cli", "ping"]
+
 
 volumes:
   postgres-data:
+    driver: local
+  redis-data:
     driver: local
