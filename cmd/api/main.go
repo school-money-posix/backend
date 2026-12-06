@@ -1,7 +1,6 @@
 package api
 
 import (
-	"flag"
 	"log/slog"
 	"os"
 
@@ -10,10 +9,7 @@ import (
 )
 
 func Run() {
-	configPath := flag.String("config", "config/config.local.yaml", "path to config file")
-	flag.Parse()
-
-	cfg, err := config.Load(*configPath)
+	cfg, err := config.Load()
 	if err != nil {
 		slog.Error("failed to load config", "error", err)
 		os.Exit(1)

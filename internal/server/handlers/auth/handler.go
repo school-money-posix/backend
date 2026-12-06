@@ -3,12 +3,12 @@ package auth
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 
 	"school-money-posix/backend/internal/cache/token"
 	"school-money-posix/backend/internal/config"
 	"school-money-posix/backend/internal/database/user"
+	"school-money-posix/backend/internal/server/handlers"
 	"school-money-posix/backend/internal/util"
 
 	"github.com/gin-gonic/gin"
@@ -56,7 +56,7 @@ func (h *Handler) Signup(ctx *gin.Context) {
 		return
 	}
 	if err != nil {
-		internalError(ctx, "hash password", err)
+		handlers.InternalError(ctx, "hash password", err)
 		return
 	}
 
@@ -71,12 +71,12 @@ func (h *Handler) Signup(ctx *gin.Context) {
 		return
 	}
 	if err != nil {
-		internalError(ctx, "create user", err)
+		handlers.InternalError(ctx, "create user", err)
 		return
 	}
 
 	if err := h.startSession(ctx, u.ID); err != nil {
-		internalError(ctx, "start session", err)
+		handlers.InternalError(ctx, "start session", err)
 		return
 	}
 
@@ -96,7 +96,7 @@ func (h *Handler) Login(ctx *gin.Context) {
 		return
 	}
 	if err != nil {
-		internalError(ctx, "get user by email", err)
+		handlers.InternalError(ctx, "get user by email", err)
 		return
 	}
 
@@ -106,12 +106,12 @@ func (h *Handler) Login(ctx *gin.Context) {
 		return
 	}
 	if err != nil {
-		internalError(ctx, "compare password", err)
+		handlers.InternalError(ctx, "compare password", err)
 		return
 	}
 
 	if err := h.startSession(ctx, u.ID); err != nil {
-		internalError(ctx, "start session", err)
+		handlers.InternalError(ctx, "start session", err)
 		return
 	}
 
@@ -132,12 +132,12 @@ func (h *Handler) Refresh(ctx *gin.Context) {
 		return
 	}
 	if err != nil {
-		internalError(ctx, "consume refresh token", err)
+		handlers.InternalError(ctx, "consume refresh token", err)
 		return
 	}
 
 	if err := h.startSession(ctx, userID); err != nil {
-		internalError(ctx, "start session", err)
+		handlers.InternalError(ctx, "start session", err)
 		return
 	}
 
@@ -147,7 +147,7 @@ func (h *Handler) Refresh(ctx *gin.Context) {
 func (h *Handler) Logout(ctx *gin.Context) {
 	if refreshToken, err := ctx.Cookie(refreshTokenCookie); err == nil {
 		if err := h.refreshTokens.Delete(ctx.Request.Context(), refreshToken); err != nil {
-			internalError(ctx, "delete refresh token", err)
+			handlers.InternalError(ctx, "delete refresh token", err)
 			return
 		}
 	}
@@ -169,9 +169,4 @@ func (h *Handler) startSession(ctx *gin.Context, userID int64) error {
 
 	h.setAuthCookies(ctx, accessToken, refreshToken)
 	return nil
-}
-
-func internalError(ctx *gin.Context, msg string, err error) {
-	slog.ErrorContext(ctx.Request.Context(), msg, "error", err)
-	ctx.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 }
