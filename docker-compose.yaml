@@ -24,6 +24,14 @@ services:
       retries: 3
       start_period: 10s
       test: ["CMD", "redis-cli", "ping"]
+  
+  backend:
+    container_name: school-money-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
 
 volumes:
