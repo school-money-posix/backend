@@ -3,6 +3,10 @@ services:
     ports:
       - "5432:5432"
 
+  redis:
+    ports:
+      - "6379:6379"
+
   pg-admin:
     image: dpage/pgadmin4:9.15
     container_name: school-money-pgadmin
@@ -16,3 +20,12 @@ services:
         condition: service_healthy
     volumes:
       - ./servers.json:/pgadmin4/servers.json
+  
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    volumes:
+      - .:/app
+    ports:
+      - "8080:8080"

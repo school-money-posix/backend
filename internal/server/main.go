@@ -1,13 +1,41 @@
 package server
 
 import (
-	"log"
+	"context"
+	"fmt"
+	"log/slog"
 	"net/http"
+
+	"school-money-posix/backend/internal/cache"
+	"school-money-posix/backend/internal/cache/token"
+	"school-money-posix/backend/internal/config"
+	"school-money-posix/backend/internal/database"
+	"school-money-posix/backend/internal/database/user"
+	"school-money-posix/backend/internal/server/handlers/auth"
+	"school-money-posix/backend/internal/util"
 
 	"github.com/gin-gonic/gin"
 )
 
-func Run() {
+func Run(cfg *config.Config) error {
+	db, err := database.NewPostgres(cfg.Database)
+	if err != nil {
+		return fmt.Errorf("connect to database: %w", err)
+	}
+	slog.Info("connected to database", "host", cfg.Database.Host, "port", cfg.Database.Port, "name", cfg.Database.Name)
+
+	rdb, err := cache.NewRedis(context.Background(), cfg.Redis)
+	if err != nil {
+		return fmt.Errorf("connect to redis: %w", err)
+	}
+	defer rdb.Close()
+	slog.Info("connected to redis", "addr", cfg.Redis.Addr())
+
+	userRepo := user.NewUserRepository(db)
+	refreshTokenRepo := token.NewRefreshTokenRepository(rdb, cfg.Auth.RefreshTokenTTL)
+	jwtManager := util.NewJWTManager([]byte(cfg.Auth.AccessTokenSecret), cfg.Auth.AccessTokenTTL)
+	authHandler := auth.NewHandler(userRepo, refreshTokenRepo, jwtManager, cfg.Auth)
+
 	r := gin.Default()
 
 	r.GET("/ping", func(ctx *gin.Context) {
@@ -16,8 +44,12 @@ func Run() {
 		})
 	})
 
-	log.Println("starting server at 0.0.0.0:8080")
-	if err := r.Run("0.0.0.0:8080"); err != nil {
-		log.Fatalf("api server failed: %v\n", err)
+	authHandler.RegisterRoutes(r)
+
+	addr := cfg.Server.Addr()
+	slog.Info("starting server", "addr", addr)
+	if err := r.Run(addr); err != nil {
+		return fmt.Errorf("api server: %w", err)
 	}
+	return nil
 }

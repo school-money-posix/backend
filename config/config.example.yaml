@@ -1,0 +1,25 @@
+server:
+  host: 0.0.0.0
+  port: 8080
+
+database:
+  host: localhost
+  port: 5432
+  user: postgresuser
+  password: postgrespassword
+  name: school-money-db
+  sslmode: disable
+  max_idle_conns: 5
+  max_open_conns: 50
+
+redis:
+  host: localhost
+  port: 6379
+  password: ""
+  db: 0
+
+auth:
+  access_token_secret: "replace-with-a-random-secret-of-at-least-32-bytes"
+  access_token_ttl: 15m
+  refresh_token_ttl: 168h
+  cookie_secure: false

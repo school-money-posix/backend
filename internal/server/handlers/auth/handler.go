@@ -1,0 +1,172 @@
+package auth
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+
+	"school-money-posix/backend/internal/cache/token"
+	"school-money-posix/backend/internal/config"
+	"school-money-posix/backend/internal/database/user"
+	"school-money-posix/backend/internal/server/handlers"
+	"school-money-posix/backend/internal/util"
+
+	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
+	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
+)
+
+const basePath = "/auth"
+
+type Handler struct {
+	users         user.UserRepository
+	refreshTokens token.RefreshTokenRepository
+	accessTokens  *util.JWTManager
+	cfg           config.AuthConfig
+}
+
+func NewHandler(users user.UserRepository, refreshTokens token.RefreshTokenRepository, accessTokens *util.JWTManager, cfg config.AuthConfig) *Handler {
+	return &Handler{
+		users:         users,
+		refreshTokens: refreshTokens,
+		accessTokens:  accessTokens,
+		cfg:           cfg,
+	}
+}
+
+func (h *Handler) RegisterRoutes(r *gin.Engine) {
+	g := r.Group(basePath)
+	g.POST("/signup", h.Signup)
+	g.POST("/login", h.Login)
+	g.POST("/refresh", h.Refresh)
+	g.POST("/logout", h.Logout)
+}
+
+func (h *Handler) Signup(ctx *gin.Context) {
+	var req SignupRequest
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	if errors.Is(err, bcrypt.ErrPasswordTooLong) {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "password must be at most 72 bytes"})
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "hash password", err)
+		return
+	}
+
+	u, err := h.users.Create(ctx.Request.Context(), user.CreateUserParams{
+		FirstName:    req.FirstName,
+		LastName:     req.LastName,
+		Email:        req.Email,
+		PasswordHash: string(passwordHash),
+	})
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		ctx.JSON(http.StatusConflict, gin.H{"error": "email already taken"})
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "create user", err)
+		return
+	}
+
+	if err := h.startSession(ctx, u.ID); err != nil {
+		handlers.InternalError(ctx, "start session", err)
+		return
+	}
+
+	ctx.JSON(http.StatusCreated, NewUserResponse(u))
+}
+
+func (h *Handler) Login(ctx *gin.Context) {
+	var req LoginRequest
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	u, err := h.users.GetByEmail(ctx.Request.Context(), req.Email)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "invalid email or password"})
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "get user by email", err)
+		return
+	}
+
+	err = bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password))
+	if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
+		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "invalid email or password"})
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "compare password", err)
+		return
+	}
+
+	if err := h.startSession(ctx, u.ID); err != nil {
+		handlers.InternalError(ctx, "start session", err)
+		return
+	}
+
+	ctx.JSON(http.StatusOK, NewUserResponse(u))
+}
+
+func (h *Handler) Refresh(ctx *gin.Context) {
+	refreshToken, err := ctx.Cookie(refreshTokenCookie)
+	if err != nil {
+		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "missing refresh token"})
+		return
+	}
+
+	userID, err := h.refreshTokens.Consume(ctx.Request.Context(), refreshToken)
+	if errors.Is(err, redis.Nil) {
+		h.clearAuthCookies(ctx)
+		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "invalid refresh token"})
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "consume refresh token", err)
+		return
+	}
+
+	if err := h.startSession(ctx, userID); err != nil {
+		handlers.InternalError(ctx, "start session", err)
+		return
+	}
+
+	ctx.Status(http.StatusNoContent)
+}
+
+func (h *Handler) Logout(ctx *gin.Context) {
+	if refreshToken, err := ctx.Cookie(refreshTokenCookie); err == nil {
+		if err := h.refreshTokens.Delete(ctx.Request.Context(), refreshToken); err != nil {
+			handlers.InternalError(ctx, "delete refresh token", err)
+			return
+		}
+	}
+
+	h.clearAuthCookies(ctx)
+	ctx.Status(http.StatusNoContent)
+}
+
+func (h *Handler) startSession(ctx *gin.Context, userID int64) error {
+	accessToken, err := h.accessTokens.Generate(userID)
+	if err != nil {
+		return fmt.Errorf("generate access token: %w", err)
+	}
+
+	refreshToken, err := h.refreshTokens.Create(ctx.Request.Context(), userID)
+	if err != nil {
+		return fmt.Errorf("create refresh token: %w", err)
+	}
+
+	h.setAuthCookies(ctx, accessToken, refreshToken)
+	return nil
+}

@@ -1,0 +1,31 @@
+package user
+
+import (
+	"context"
+
+	"school-money-posix/backend/internal/model"
+
+	"gorm.io/gorm"
+)
+
+type UserRepository interface {
+	Create(ctx context.Context, params CreateUserParams) (*model.User, error)
+	GetByEmail(ctx context.Context, email string) (*model.User, error)
+}
+
+type userRepository struct {
+	db *gorm.DB
+}
+
+func NewUserRepository(db *gorm.DB) UserRepository {
+	return &userRepository{
+		db: db,
+	}
+}
+
+type CreateUserParams struct {
+	FirstName    string
+	LastName     string
+	Email        string
+	PasswordHash string
+}
