@@ -7,7 +7,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+type ErrorResponse struct {
+	Error string `json:"error"`
+}
+
+func Error(ctx *gin.Context, status int, msg string) {
+	ctx.JSON(status, ErrorResponse{Error: msg})
+}
+
 func InternalError(ctx *gin.Context, msg string, err error) {
 	slog.ErrorContext(ctx.Request.Context(), msg, "error", err)
-	ctx.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
+	Error(ctx, http.StatusInternalServerError, "internal server error")
 }

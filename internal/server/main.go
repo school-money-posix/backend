@@ -15,6 +15,8 @@ import (
 	"school-money-posix/backend/internal/util"
 
 	"github.com/gin-gonic/gin"
+	swaggerFiles "github.com/swaggo/files"
+	ginSwagger "github.com/swaggo/gin-swagger"
 )
 
 func Run(cfg *config.Config) error {
@@ -43,6 +45,9 @@ func Run(cfg *config.Config) error {
 			"message": "pong",
 		})
 	})
+
+	r.StaticFile("/openapi.json", "docs/swagger.json")
+	r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler, ginSwagger.URL("/openapi.json")))
 
 	authHandler.RegisterRoutes(r)
 
