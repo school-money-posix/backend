@@ -43,16 +43,21 @@ func (h *Handler) RegisterRoutes(r *gin.Engine) {
 	g.POST("/logout", h.Logout)
 }
 
+// @Tags auth
+// @Param body body SignupRequest true "signup payload"
+// @Success 201 {object} UserResponse
+// @Failure 400,409,500 {object} handlers.ErrorResponse
+// @Router /auth/signup [post]
 func (h *Handler) Signup(ctx *gin.Context) {
 	var req SignupRequest
 	if err := ctx.ShouldBindJSON(&req); err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		handlers.Error(ctx, http.StatusBadRequest, err.Error())
 		return
 	}
 
 	passwordHash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 	if errors.Is(err, bcrypt.ErrPasswordTooLong) {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "password must be at most 72 bytes"})
+		handlers.Error(ctx, http.StatusBadRequest, "password must be at most 72 bytes")
 		return
 	}
 	if err != nil {
@@ -67,7 +72,7 @@ func (h *Handler) Signup(ctx *gin.Context) {
 		PasswordHash: string(passwordHash),
 	})
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
-		ctx.JSON(http.StatusConflict, gin.H{"error": "email already taken"})
+		handlers.Error(ctx, http.StatusConflict, "email already taken")
 		return
 	}
 	if err != nil {
@@ -83,16 +88,21 @@ func (h *Handler) Signup(ctx *gin.Context) {
 	ctx.JSON(http.StatusCreated, NewUserResponse(u))
 }
 
+// @Tags auth
+// @Param body body LoginRequest true "login payload"
+// @Success 200 {object} UserResponse
+// @Failure 400,401,500 {object} handlers.ErrorResponse
+// @Router /auth/login [post]
 func (h *Handler) Login(ctx *gin.Context) {
 	var req LoginRequest
 	if err := ctx.ShouldBindJSON(&req); err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		handlers.Error(ctx, http.StatusBadRequest, err.Error())
 		return
 	}
 
 	u, err := h.users.GetByEmail(ctx.Request.Context(), req.Email)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "invalid email or password"})
+		handlers.Error(ctx, http.StatusUnauthorized, "invalid email or password")
 		return
 	}
 	if err != nil {
@@ -102,7 +112,7 @@ func (h *Handler) Login(ctx *gin.Context) {
 
 	err = bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password))
 	if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
-		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "invalid email or password"})
+		handlers.Error(ctx, http.StatusUnauthorized, "invalid email or password")
 		return
 	}
 	if err != nil {
@@ -118,17 +128,21 @@ func (h *Handler) Login(ctx *gin.Context) {
 	ctx.JSON(http.StatusOK, NewUserResponse(u))
 }
 
+// @Tags auth
+// @Success 204
+// @Failure 401,500 {object} handlers.ErrorResponse
+// @Router /auth/refresh [post]
 func (h *Handler) Refresh(ctx *gin.Context) {
 	refreshToken, err := ctx.Cookie(refreshTokenCookie)
 	if err != nil {
-		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "missing refresh token"})
+		handlers.Error(ctx, http.StatusUnauthorized, "missing refresh token")
 		return
 	}
 
 	userID, err := h.refreshTokens.Consume(ctx.Request.Context(), refreshToken)
 	if errors.Is(err, redis.Nil) {
 		h.clearAuthCookies(ctx)
-		ctx.JSON(http.StatusUnauthorized, gin.H{"error": "invalid refresh token"})
+		handlers.Error(ctx, http.StatusUnauthorized, "invalid refresh token")
 		return
 	}
 	if err != nil {
@@ -144,6 +158,10 @@ func (h *Handler) Refresh(ctx *gin.Context) {
 	ctx.Status(http.StatusNoContent)
 }
 
+// @Tags auth
+// @Success 204
+// @Failure 500 {object} handlers.ErrorResponse
+// @Router /auth/logout [post]
 func (h *Handler) Logout(ctx *gin.Context) {
 	if refreshToken, err := ctx.Cookie(refreshTokenCookie); err == nil {
 		if err := h.refreshTokens.Delete(ctx.Request.Context(), refreshToken); err != nil {
