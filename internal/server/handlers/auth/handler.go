@@ -8,6 +8,7 @@ import (
 	"school-money-posix/backend/internal/cache/token"
 	"school-money-posix/backend/internal/config"
 	"school-money-posix/backend/internal/database/user"
+	"school-money-posix/backend/internal/server/cookies"
 	"school-money-posix/backend/internal/server/handlers"
 	"school-money-posix/backend/internal/util"
 
@@ -133,7 +134,7 @@ func (h *Handler) Login(ctx *gin.Context) {
 // @Failure 401,500 {object} handlers.ErrorResponse
 // @Router /auth/refresh [post]
 func (h *Handler) Refresh(ctx *gin.Context) {
-	refreshToken, err := ctx.Cookie(refreshTokenCookie)
+	refreshToken, err := ctx.Cookie(cookies.RefreshToken)
 	if err != nil {
 		handlers.Error(ctx, http.StatusUnauthorized, "missing refresh token")
 		return
@@ -163,7 +164,7 @@ func (h *Handler) Refresh(ctx *gin.Context) {
 // @Failure 500 {object} handlers.ErrorResponse
 // @Router /auth/logout [post]
 func (h *Handler) Logout(ctx *gin.Context) {
-	if refreshToken, err := ctx.Cookie(refreshTokenCookie); err == nil {
+	if refreshToken, err := ctx.Cookie(cookies.RefreshToken); err == nil {
 		if err := h.refreshTokens.Delete(ctx.Request.Context(), refreshToken); err != nil {
 			handlers.InternalError(ctx, "delete refresh token", err)
 			return
