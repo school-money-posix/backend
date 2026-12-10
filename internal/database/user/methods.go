@@ -43,3 +43,8 @@ func (r *userRepository) GetByID(ctx context.Context, id int64) (*model.User, er
 	}
 	return &user, nil
 }
+
+func (r *userRepository) SetRole(ctx context.Context, id int64, role model.Role) error {
+	_, err := gorm.G[model.User](r.db).Where("id = ?", id).Update(ctx, "role", role)
+	return err
+}

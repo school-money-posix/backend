@@ -34,6 +34,10 @@ func Run(cfg *config.Config) error {
 	slog.Info("connected to redis", "addr", cfg.Redis.Addr())
 
 	userRepo := user.NewUserRepository(db)
+	if err := database.EnsureAdmin(context.Background(), userRepo, cfg.Admin); err != nil {
+		return fmt.Errorf("ensure admin: %w", err)
+	}
+
 	refreshTokenRepo := token.NewRefreshTokenRepository(rdb, cfg.Auth.RefreshTokenTTL)
 	jwtManager := util.NewJWTManager([]byte(cfg.Auth.AccessTokenSecret), cfg.Auth.AccessTokenTTL)
 	authHandler := auth.NewHandler(userRepo, refreshTokenRepo, jwtManager, cfg.Auth)
