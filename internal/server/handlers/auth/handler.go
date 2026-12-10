@@ -10,6 +10,7 @@ import (
 	"school-money-posix/backend/internal/database/user"
 	"school-money-posix/backend/internal/server/cookies"
 	"school-money-posix/backend/internal/server/handlers"
+	"school-money-posix/backend/internal/server/handlers/users"
 	"school-money-posix/backend/internal/util"
 
 	"github.com/gin-gonic/gin"
@@ -46,7 +47,7 @@ func (h *Handler) RegisterRoutes(r *gin.Engine) {
 
 // @Tags auth
 // @Param body body SignupRequest true "signup payload"
-// @Success 201 {object} UserResponse
+// @Success 201 {object} users.UserResponse
 // @Failure 400,409,500 {object} handlers.ErrorResponse
 // @Router /auth/signup [post]
 func (h *Handler) Signup(ctx *gin.Context) {
@@ -86,12 +87,12 @@ func (h *Handler) Signup(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusCreated, NewUserResponse(u))
+	ctx.JSON(http.StatusCreated, users.NewUserResponse(u))
 }
 
 // @Tags auth
 // @Param body body LoginRequest true "login payload"
-// @Success 200 {object} UserResponse
+// @Success 200 {object} users.UserResponse
 // @Failure 400,401,500 {object} handlers.ErrorResponse
 // @Router /auth/login [post]
 func (h *Handler) Login(ctx *gin.Context) {
@@ -126,7 +127,7 @@ func (h *Handler) Login(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, NewUserResponse(u))
+	ctx.JSON(http.StatusOK, users.NewUserResponse(u))
 }
 
 // @Tags auth

@@ -12,6 +12,8 @@ import (
 	"school-money-posix/backend/internal/database"
 	"school-money-posix/backend/internal/database/user"
 	"school-money-posix/backend/internal/server/handlers/auth"
+	"school-money-posix/backend/internal/server/handlers/users"
+	"school-money-posix/backend/internal/server/middleware"
 	"school-money-posix/backend/internal/util"
 
 	"github.com/gin-gonic/gin"
@@ -41,6 +43,7 @@ func Run(cfg *config.Config) error {
 	refreshTokenRepo := token.NewRefreshTokenRepository(rdb, cfg.Auth.RefreshTokenTTL)
 	jwtManager := util.NewJWTManager([]byte(cfg.Auth.AccessTokenSecret), cfg.Auth.AccessTokenTTL)
 	authHandler := auth.NewHandler(userRepo, refreshTokenRepo, jwtManager, cfg.Auth)
+	usersHandler := users.NewHandler()
 
 	r := gin.Default()
 
@@ -54,6 +57,9 @@ func Run(cfg *config.Config) error {
 	r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler, ginSwagger.URL("/openapi.json")))
 
 	authHandler.RegisterRoutes(r)
+
+	protected := r.Group("/", middleware.Auth(jwtManager, userRepo))
+	usersHandler.RegisterRoutes(protected)
 
 	addr := cfg.Server.Addr()
 	slog.Info("starting server", "addr", addr)
