@@ -19,7 +19,8 @@ type UserResponse struct {
 	FirstName string  `json:"firstName"`
 	LastName  string  `json:"lastName"`
 	Email     string  `json:"email"`
-	AvatarURL *string `json:"avatarUrl"`
+	AvatarURL *string    `json:"avatarUrl"`
+	Role      model.Role `json:"role"`
 }
 
 func NewUserResponse(u *model.User) UserResponse {
@@ -29,5 +30,6 @@ func NewUserResponse(u *model.User) UserResponse {
 		LastName:  u.LastName,
 		Email:     u.Email,
 		AvatarURL: u.AvatarURL,
+		Role:      u.Role,
 	}
 }

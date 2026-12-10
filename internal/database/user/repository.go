@@ -11,6 +11,7 @@ import (
 type UserRepository interface {
 	Create(ctx context.Context, params CreateUserParams) (*model.User, error)
 	GetByEmail(ctx context.Context, email string) (*model.User, error)
+	GetByID(ctx context.Context, id int64) (*model.User, error)
 }
 
 type userRepository struct {
@@ -28,4 +29,5 @@ type CreateUserParams struct {
 	LastName     string
 	Email        string
 	PasswordHash string
+	Role         model.Role
 }
