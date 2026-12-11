@@ -48,3 +48,8 @@ func (r *userRepository) SetRole(ctx context.Context, id int64, role model.Role)
 	_, err := gorm.G[model.User](r.db).Where("id = ?", id).Update(ctx, "role", role)
 	return err
 }
+
+func (r *userRepository) SetAvatarID(ctx context.Context, id int64, avatarID string) error {
+	_, err := gorm.G[model.User](r.db).Where("id = ?", id).Update(ctx, "avatar_id", avatarID)
+	return err
+}
