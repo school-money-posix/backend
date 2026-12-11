@@ -13,6 +13,8 @@ import (
 	"gorm.io/gorm"
 )
 
+const basePath = "/user"
+
 type userGetter interface {
 	GetByID(ctx context.Context, id int64) (*model.User, error)
 }
@@ -26,7 +28,8 @@ func NewHandler(users userGetter) *Handler {
 }
 
 func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
-	r.GET("/me", h.Me)
+	g := r.Group(basePath)
+	g.GET("/me", h.Me)
 }
 
 func (h *Handler) Me(ctx *gin.Context) {

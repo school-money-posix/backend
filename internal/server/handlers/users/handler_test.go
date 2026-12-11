@@ -10,6 +10,7 @@ import (
 
 	"school-money-posix/backend/internal/model"
 	"school-money-posix/backend/internal/server/cookies"
+	"school-money-posix/backend/internal/server/handlers"
 	"school-money-posix/backend/internal/server/middleware"
 	"school-money-posix/backend/internal/util"
 
@@ -41,7 +42,7 @@ func getMe(t *testing.T, userID int64) *httptest.ResponseRecorder {
 	if err != nil {
 		t.Fatalf("generate token: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/me", nil)
+	req := httptest.NewRequest(http.MethodGet, "/user/me", nil)
 	req.AddCookie(&http.Cookie{Name: cookies.AccessToken, Value: token})
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -64,7 +65,16 @@ func TestMe(t *testing.T) {
 }
 
 func TestMeDeletedUser(t *testing.T) {
-	if rec := getMe(t, 99); rec.Code != http.StatusNotFound {
+	rec := getMe(t, 99)
+
+	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want %d (body %q)", rec.Code, http.StatusNotFound, rec.Body.String())
+	}
+	var got handlers.ErrorResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode body %q: %v", rec.Body.String(), err)
+	}
+	if want := "user not found"; got.Error != want {
+		t.Fatalf("error = %q, want %q", got.Error, want)
 	}
 }
