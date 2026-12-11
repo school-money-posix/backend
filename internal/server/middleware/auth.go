@@ -39,12 +39,12 @@ func Auth(accessTokens *util.JWTManager) gin.HandlerFunc {
 
 func RequireRole(roles ...model.Role) gin.HandlerFunc {
 	return func(ctx *gin.Context) {
-		v, ok := ctx.Get(userRoleKey)
+		role, ok := contextValue[model.Role](ctx, userRoleKey)
 		if !ok {
 			abort(ctx, http.StatusUnauthorized, "unauthorized")
 			return
 		}
-		if role, _ := v.(model.Role); !slices.Contains(roles, role) {
+		if !slices.Contains(roles, role) {
 			abort(ctx, http.StatusForbidden, "forbidden")
 			return
 		}
@@ -52,8 +52,18 @@ func RequireRole(roles ...model.Role) gin.HandlerFunc {
 	}
 }
 
-func UserID(ctx *gin.Context) int64 {
-	return ctx.MustGet(userIDKey).(int64)
+func UserID(ctx *gin.Context) (int64, bool) {
+	return contextValue[int64](ctx, userIDKey)
+}
+
+func contextValue[T any](ctx *gin.Context, key string) (T, bool) {
+	v, ok := ctx.Get(key)
+	if !ok {
+		var zero T
+		return zero, false
+	}
+	t, ok := v.(T)
+	return t, ok
 }
 
 func abort(ctx *gin.Context, status int, msg string) {

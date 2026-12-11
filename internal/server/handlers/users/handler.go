@@ -30,7 +30,13 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 }
 
 func (h *Handler) Me(ctx *gin.Context) {
-	u, err := h.users.GetByID(ctx.Request.Context(), middleware.UserID(ctx))
+	userID, ok := middleware.UserID(ctx)
+	if !ok {
+		handlers.Error(ctx, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	u, err := h.users.GetByID(ctx.Request.Context(), userID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		handlers.Error(ctx, http.StatusNotFound, "user not found")
 		return

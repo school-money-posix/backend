@@ -22,7 +22,12 @@ func newRouter(extra ...gin.HandlerFunc) *gin.Engine {
 	r := gin.New()
 	chain := append([]gin.HandlerFunc{Auth(util.NewJWTManager(secret, time.Minute))}, extra...)
 	chain = append(chain, func(ctx *gin.Context) {
-		ctx.String(http.StatusOK, strconv.FormatInt(UserID(ctx), 10))
+		userID, ok := UserID(ctx)
+		if !ok {
+			ctx.Status(http.StatusInternalServerError)
+			return
+		}
+		ctx.String(http.StatusOK, strconv.FormatInt(userID, 10))
 	})
 	r.GET("/protected", chain...)
 	return r
@@ -106,5 +111,38 @@ func TestRequireRoleWithoutAuth(t *testing.T) {
 
 	if rec := do(t, r, ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
+	}
+}
+
+func TestRequireRoleWrongType(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/protected",
+		func(ctx *gin.Context) { ctx.Set(userRoleKey, "admin") },
+		RequireRole(model.RoleAdmin),
+		func(ctx *gin.Context) { ctx.Status(http.StatusOK) },
+	)
+
+	if rec := do(t, r, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
+	}
+}
+
+func TestUserID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	if _, ok := UserID(ctx); ok {
+		t.Fatal("missing key: ok = true, want false")
+	}
+
+	ctx.Set(userIDKey, "42")
+	if _, ok := UserID(ctx); ok {
+		t.Fatal("wrong type: ok = true, want false")
+	}
+
+	ctx.Set(userIDKey, int64(42))
+	if id, ok := UserID(ctx); !ok || id != 42 {
+		t.Fatalf("UserID = (%d, %t), want (42, true)", id, ok)
 	}
 }
