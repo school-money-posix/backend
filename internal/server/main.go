@@ -14,6 +14,7 @@ import (
 	"school-money-posix/backend/internal/server/handlers/auth"
 	"school-money-posix/backend/internal/server/handlers/users"
 	"school-money-posix/backend/internal/server/middleware"
+	"school-money-posix/backend/internal/storage"
 	"school-money-posix/backend/internal/util"
 
 	"github.com/gin-gonic/gin"
@@ -40,10 +41,12 @@ func Run(cfg *config.Config) error {
 		return fmt.Errorf("ensure admin: %w", err)
 	}
 
+	var store storage.Storage
+
 	refreshTokenRepo := token.NewRefreshTokenRepository(rdb, cfg.Auth.RefreshTokenTTL)
 	jwtManager := util.NewJWTManager([]byte(cfg.Auth.AccessTokenSecret), cfg.Auth.AccessTokenTTL)
-	authHandler := auth.NewHandler(userRepo, refreshTokenRepo, jwtManager, cfg.Auth)
-	usersHandler := users.NewHandler(userRepo)
+	authHandler := auth.NewHandler(userRepo, store, refreshTokenRepo, jwtManager, cfg.Auth)
+	usersHandler := users.NewHandler(userRepo, store)
 
 	r := gin.Default()
 

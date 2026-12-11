@@ -2,11 +2,20 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
+const (
+	UploadsBucket = "uploads"
+	AvatarsBucket = "avatars"
+)
+
+var ErrNotFound = errors.New("object not found")
+
 type Storage interface {
-	PresignPut(ctx context.Context, key, contentType string, ttl time.Duration) (string, error)
-	Exists(ctx context.Context, key string) (bool, error)
-	PublicURL(key string) string
+	PresignPut(ctx context.Context, bucket, key, contentType string, ttl time.Duration) (string, error)
+	Copy(ctx context.Context, srcBucket, srcKey, dstBucket, dstKey string) error
+	Delete(ctx context.Context, bucket, key string) error
+	PublicURL(bucket, key string) string
 }

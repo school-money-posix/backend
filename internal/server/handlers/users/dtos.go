@@ -1,6 +1,9 @@
 package users
 
-import "school-money-posix/backend/internal/model"
+import (
+	"school-money-posix/backend/internal/model"
+	"school-money-posix/backend/internal/storage"
+)
 
 type UserResponse struct {
 	ID        int64      `json:"id"`
@@ -11,13 +14,27 @@ type UserResponse struct {
 	Role      model.Role `json:"role"`
 }
 
-func NewUserResponse(u *model.User) UserResponse {
+type AvatarUploadRequest struct {
+	ContentType string `json:"contentType" binding:"required,oneof=image/jpeg image/png"`
+}
+
+type AvatarUploadResponse struct {
+	UploadURL string `json:"uploadUrl"`
+}
+
+func NewUserResponse(u *model.User, store storage.Storage) UserResponse {
+	var avatarURL *string
+	if u.AvatarID != nil {
+		url := store.PublicURL(storage.AvatarsBucket, *u.AvatarID)
+		avatarURL = &url
+	}
+
 	return UserResponse{
 		ID:        u.ID,
 		FirstName: u.FirstName,
 		LastName:  u.LastName,
 		Email:     u.Email,
-		AvatarURL: u.AvatarURL,
+		AvatarURL: avatarURL,
 		Role:      u.Role,
 	}
 }

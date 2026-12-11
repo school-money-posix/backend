@@ -13,7 +13,6 @@ type User struct {
 	LastName     string `gorm:"not null"`
 	Email        string `gorm:"not null;uniqueIndex"`
 	PasswordHash string `gorm:"not null"`
-	AvatarURL    *string
 	AvatarID     *string
 	Role         Role `gorm:"type:varchar(16);not null;default:'user'"`
 }
