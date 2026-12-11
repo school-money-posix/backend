@@ -43,7 +43,7 @@ func Run(cfg *config.Config) error {
 	refreshTokenRepo := token.NewRefreshTokenRepository(rdb, cfg.Auth.RefreshTokenTTL)
 	jwtManager := util.NewJWTManager([]byte(cfg.Auth.AccessTokenSecret), cfg.Auth.AccessTokenTTL)
 	authHandler := auth.NewHandler(userRepo, refreshTokenRepo, jwtManager, cfg.Auth)
-	usersHandler := users.NewHandler()
+	usersHandler := users.NewHandler(userRepo)
 
 	r := gin.Default()
 
@@ -58,7 +58,7 @@ func Run(cfg *config.Config) error {
 
 	authHandler.RegisterRoutes(r)
 
-	protected := r.Group("/", middleware.Auth(jwtManager, userRepo))
+	protected := r.Group("/", middleware.Auth(jwtManager))
 	usersHandler.RegisterRoutes(protected)
 
 	addr := cfg.Server.Addr()

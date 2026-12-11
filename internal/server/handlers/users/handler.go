@@ -1,17 +1,28 @@
 package users
 
 import (
+	"context"
+	"errors"
 	"net/http"
 
+	"school-money-posix/backend/internal/model"
+	"school-money-posix/backend/internal/server/handlers"
 	"school-money-posix/backend/internal/server/middleware"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
-type Handler struct{}
+type userGetter interface {
+	GetByID(ctx context.Context, id int64) (*model.User, error)
+}
 
-func NewHandler() *Handler {
-	return &Handler{}
+type Handler struct {
+	users userGetter
+}
+
+func NewHandler(users userGetter) *Handler {
+	return &Handler{users: users}
 }
 
 func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
@@ -19,5 +30,15 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 }
 
 func (h *Handler) Me(ctx *gin.Context) {
-	ctx.JSON(http.StatusOK, NewUserResponse(middleware.CurrentUser(ctx)))
+	u, err := h.users.GetByID(ctx.Request.Context(), middleware.UserID(ctx))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		handlers.Error(ctx, http.StatusNotFound, "user not found")
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "get user", err)
+		return
+	}
+
+	ctx.JSON(http.StatusOK, NewUserResponse(u))
 }

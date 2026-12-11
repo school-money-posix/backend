@@ -8,6 +8,7 @@ import (
 	"school-money-posix/backend/internal/cache/token"
 	"school-money-posix/backend/internal/config"
 	"school-money-posix/backend/internal/database/user"
+	"school-money-posix/backend/internal/model"
 	"school-money-posix/backend/internal/server/cookies"
 	"school-money-posix/backend/internal/server/handlers"
 	"school-money-posix/backend/internal/server/handlers/users"
@@ -82,7 +83,7 @@ func (h *Handler) Signup(ctx *gin.Context) {
 		return
 	}
 
-	if err := h.startSession(ctx, u.ID); err != nil {
+	if err := h.startSession(ctx, u); err != nil {
 		handlers.InternalError(ctx, "start session", err)
 		return
 	}
@@ -122,7 +123,7 @@ func (h *Handler) Login(ctx *gin.Context) {
 		return
 	}
 
-	if err := h.startSession(ctx, u.ID); err != nil {
+	if err := h.startSession(ctx, u); err != nil {
 		handlers.InternalError(ctx, "start session", err)
 		return
 	}
@@ -152,7 +153,18 @@ func (h *Handler) Refresh(ctx *gin.Context) {
 		return
 	}
 
-	if err := h.startSession(ctx, userID); err != nil {
+	u, err := h.users.GetByID(ctx.Request.Context(), userID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		h.clearAuthCookies(ctx)
+		handlers.Error(ctx, http.StatusUnauthorized, "invalid refresh token")
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "get user", err)
+		return
+	}
+
+	if err := h.startSession(ctx, u); err != nil {
 		handlers.InternalError(ctx, "start session", err)
 		return
 	}
@@ -176,13 +188,13 @@ func (h *Handler) Logout(ctx *gin.Context) {
 	ctx.Status(http.StatusNoContent)
 }
 
-func (h *Handler) startSession(ctx *gin.Context, userID int64) error {
-	accessToken, err := h.accessTokens.Generate(userID)
+func (h *Handler) startSession(ctx *gin.Context, u *model.User) error {
+	accessToken, err := h.accessTokens.Generate(u.ID, u.Role)
 	if err != nil {
 		return fmt.Errorf("generate access token: %w", err)
 	}
 
-	refreshToken, err := h.refreshTokens.Create(ctx.Request.Context(), userID)
+	refreshToken, err := h.refreshTokens.Create(ctx.Request.Context(), u.ID)
 	if err != nil {
 		return fmt.Errorf("create refresh token: %w", err)
 	}

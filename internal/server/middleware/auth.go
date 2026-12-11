@@ -1,8 +1,6 @@
 package middleware
 
 import (
-	"context"
-	"errors"
 	"net/http"
 	"slices"
 
@@ -12,16 +10,14 @@ import (
 	"school-money-posix/backend/internal/util"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
 
-const currentUserKey = "currentUser"
+const (
+	userIDKey   = "userID"
+	userRoleKey = "userRole"
+)
 
-type userGetter interface {
-	GetByID(ctx context.Context, id int64) (*model.User, error)
-}
-
-func Auth(accessTokens *util.JWTManager, users userGetter) gin.HandlerFunc {
+func Auth(accessTokens *util.JWTManager) gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		token, err := ctx.Cookie(cookies.AccessToken)
 		if err != nil || token == "" {
@@ -29,36 +25,26 @@ func Auth(accessTokens *util.JWTManager, users userGetter) gin.HandlerFunc {
 			return
 		}
 
-		userID, err := accessTokens.Parse(token)
+		userID, role, err := accessTokens.Parse(token)
 		if err != nil {
 			abort(ctx, http.StatusUnauthorized, "invalid access token")
 			return
 		}
 
-		u, err := users.GetByID(ctx.Request.Context(), userID)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			abort(ctx, http.StatusUnauthorized, "invalid access token")
-			return
-		}
-		if err != nil {
-			handlers.InternalError(ctx, "get current user", err)
-			ctx.Abort()
-			return
-		}
-
-		ctx.Set(currentUserKey, u)
+		ctx.Set(userIDKey, userID)
+		ctx.Set(userRoleKey, role)
 		ctx.Next()
 	}
 }
 
 func RequireRole(roles ...model.Role) gin.HandlerFunc {
 	return func(ctx *gin.Context) {
-		u := CurrentUser(ctx)
-		if u == nil {
+		v, ok := ctx.Get(userRoleKey)
+		if !ok {
 			abort(ctx, http.StatusUnauthorized, "unauthorized")
 			return
 		}
-		if !slices.Contains(roles, u.Role) {
+		if role, _ := v.(model.Role); !slices.Contains(roles, role) {
 			abort(ctx, http.StatusForbidden, "forbidden")
 			return
 		}
@@ -66,13 +52,8 @@ func RequireRole(roles ...model.Role) gin.HandlerFunc {
 	}
 }
 
-func CurrentUser(ctx *gin.Context) *model.User {
-	v, ok := ctx.Get(currentUserKey)
-	if !ok {
-		return nil
-	}
-	u, _ := v.(*model.User)
-	return u
+func UserID(ctx *gin.Context) int64 {
+	return ctx.MustGet(userIDKey).(int64)
 }
 
 func abort(ctx *gin.Context, status int, msg string) {

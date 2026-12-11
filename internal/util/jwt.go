@@ -1,8 +1,11 @@
 package util
 
 import (
+	"errors"
 	"strconv"
 	"time"
+
+	"school-money-posix/backend/internal/model"
 
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -12,6 +15,18 @@ type JWTManager struct {
 	ttl    time.Duration
 }
 
+type accessClaims struct {
+	Role model.Role `json:"role"`
+	jwt.RegisteredClaims
+}
+
+func (c accessClaims) Validate() error {
+	if c.Role == "" {
+		return errors.New("missing role claim")
+	}
+	return nil
+}
+
 func NewJWTManager(secret []byte, ttl time.Duration) *JWTManager {
 	return &JWTManager{
 		secret: secret,
@@ -19,18 +34,21 @@ func NewJWTManager(secret []byte, ttl time.Duration) *JWTManager {
 	}
 }
 
-func (m *JWTManager) Generate(userID int64) (string, error) {
+func (m *JWTManager) Generate(userID int64, role model.Role) (string, error) {
 	now := time.Now()
-	claims := jwt.RegisteredClaims{
-		Subject:   strconv.FormatInt(userID, 10),
-		IssuedAt:  jwt.NewNumericDate(now),
-		ExpiresAt: jwt.NewNumericDate(now.Add(m.ttl)),
+	claims := accessClaims{
+		Role: role,
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   strconv.FormatInt(userID, 10),
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(m.ttl)),
+		},
 	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(m.secret)
 }
 
-func (m *JWTManager) Parse(tokenString string) (int64, error) {
-	var claims jwt.RegisteredClaims
+func (m *JWTManager) Parse(tokenString string) (int64, model.Role, error) {
+	var claims accessClaims
 	_, err := jwt.ParseWithClaims(
 		tokenString,
 		&claims,
@@ -41,7 +59,11 @@ func (m *JWTManager) Parse(tokenString string) (int64, error) {
 		jwt.WithExpirationRequired(),
 	)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	return strconv.ParseInt(claims.Subject, 10, 64)
+	userID, err := strconv.ParseInt(claims.Subject, 10, 64)
+	if err != nil {
+		return 0, "", err
+	}
+	return userID, claims.Role, nil
 }

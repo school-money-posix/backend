@@ -14,23 +14,30 @@ import (
 	"school-money-posix/backend/internal/util"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 type fakeUsers map[int64]*model.User
 
 func (f fakeUsers) GetByID(_ context.Context, id int64) (*model.User, error) {
-	return f[id], nil
+	u, ok := f[id]
+	if !ok {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return u, nil
 }
 
-func TestMe(t *testing.T) {
+var admin = &model.User{ID: 7, FirstName: "Ada", LastName: "Admin", Email: "admin@example.com", Role: model.RoleAdmin}
+
+func getMe(t *testing.T, userID int64) *httptest.ResponseRecorder {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	jwt := util.NewJWTManager([]byte("test-secret-of-at-least-32-bytes-long"), time.Minute)
-	admin := &model.User{ID: 7, FirstName: "Ada", LastName: "Admin", Email: "admin@example.com", Role: model.RoleAdmin}
 
 	r := gin.New()
-	NewHandler().RegisterRoutes(r.Group("/", middleware.Auth(jwt, fakeUsers{admin.ID: admin})))
+	NewHandler(fakeUsers{admin.ID: admin}).RegisterRoutes(r.Group("/", middleware.Auth(jwt)))
 
-	token, err := jwt.Generate(admin.ID)
+	token, err := jwt.Generate(userID, model.RoleUser)
 	if err != nil {
 		t.Fatalf("generate token: %v", err)
 	}
@@ -38,6 +45,11 @@ func TestMe(t *testing.T) {
 	req.AddCookie(&http.Cookie{Name: cookies.AccessToken, Value: token})
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestMe(t *testing.T) {
+	rec := getMe(t, admin.ID)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d (body %q)", rec.Code, http.StatusOK, rec.Body.String())
@@ -48,5 +60,11 @@ func TestMe(t *testing.T) {
 	}
 	if want := NewUserResponse(admin); got != want {
 		t.Fatalf("body = %+v, want %+v", got, want)
+	}
+}
+
+func TestMeDeletedUser(t *testing.T) {
+	if rec := getMe(t, 99); rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want %d (body %q)", rec.Code, http.StatusNotFound, rec.Body.String())
 	}
 }
