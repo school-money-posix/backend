@@ -7,3 +7,7 @@ type UploadRequest struct {
 type UploadResponse struct {
 	UploadURL string `json:"uploadUrl"`
 }
+
+type UploadedResponse struct {
+	AvatarURL string `json:"avatarUrl"`
+}

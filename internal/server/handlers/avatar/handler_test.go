@@ -18,9 +18,24 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const (
+	uploadURLPath   = "/user/me/avatar/upload-url"
+	uploadedPath    = "/user/me/avatar/uploaded"
+	testUserID      = 5
+	testStoragePath = "https://storage.test/"
+)
+
 type fakeUsers struct {
 	userID   int64
 	avatarID string
+}
+
+func (f *fakeUsers) GetByID(_ context.Context, id int64) (*model.User, error) {
+	u := &model.User{ID: id}
+	if f.avatarID != "" {
+		u.AvatarID = &f.avatarID
+	}
+	return u, nil
 }
 
 func (f *fakeUsers) SetAvatarID(_ context.Context, id int64, avatarID string) error {
@@ -33,20 +48,25 @@ type fakeStore struct {
 	key         string
 	contentType string
 	ttl         time.Duration
+	existing    map[string]bool
 }
 
 func (f *fakeStore) PresignPut(_ context.Context, key, contentType string, ttl time.Duration) (string, error) {
 	f.key = key
 	f.contentType = contentType
 	f.ttl = ttl
-	return "https://storage.test/upload/" + key, nil
+	return testStoragePath + "upload/" + key, nil
+}
+
+func (f *fakeStore) Exists(_ context.Context, key string) (bool, error) {
+	return f.existing[key], nil
 }
 
 func (f *fakeStore) PublicURL(key string) string {
-	return "https://storage.test/" + key
+	return testStoragePath + key
 }
 
-func requestUpload(t *testing.T, users *fakeUsers, store *fakeStore, body string, userID int64, withToken bool) *httptest.ResponseRecorder {
+func post(t *testing.T, users *fakeUsers, store *fakeStore, path, body string, withToken bool) *httptest.ResponseRecorder {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	jwt := util.NewJWTManager([]byte("test-secret-of-at-least-32-bytes-long"), time.Minute)
@@ -54,10 +74,10 @@ func requestUpload(t *testing.T, users *fakeUsers, store *fakeStore, body string
 	r := gin.New()
 	NewHandler(users, store).RegisterRoutes(r.Group("/", middleware.Auth(jwt)))
 
-	req := httptest.NewRequest(http.MethodPost, "/user/me/avatar/upload-url", strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	if withToken {
-		token, err := jwt.Generate(userID, model.RoleUser)
+		token, err := jwt.Generate(testUserID, model.RoleUser)
 		if err != nil {
 			t.Fatalf("generate token: %v", err)
 		}
@@ -80,7 +100,7 @@ func TestRequestUpload(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.contentType, func(t *testing.T) {
 			users, store := &fakeUsers{}, &fakeStore{}
-			rec := requestUpload(t, users, store, `{"contentType":"`+tt.contentType+`"}`, 5, true)
+			rec := post(t, users, store, uploadURLPath, `{"contentType":"`+tt.contentType+`"}`, true)
 
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d, want %d (body %q)", rec.Code, http.StatusOK, rec.Body.String())
@@ -89,14 +109,14 @@ func TestRequestUpload(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 				t.Fatalf("decode body: %v", err)
 			}
-			if want := "https://storage.test/upload/" + store.key; got.UploadURL != want {
+			if want := testStoragePath + "upload/" + store.key; got.UploadURL != want {
 				t.Fatalf("uploadUrl = %q, want %q", got.UploadURL, want)
 			}
 			if !strings.HasSuffix(store.key, tt.ext) {
 				t.Fatalf("key = %q, want suffix %q", store.key, tt.ext)
 			}
-			if users.userID != 5 || users.avatarID != store.key {
-				t.Fatalf("saved avatar = (%d, %q), want (5, %q)", users.userID, users.avatarID, store.key)
+			if users.userID != testUserID || users.avatarID != store.key {
+				t.Fatalf("saved avatar = (%d, %q), want (%d, %q)", users.userID, users.avatarID, testUserID, store.key)
 			}
 			if store.contentType != tt.contentType {
 				t.Fatalf("presigned content type = %q, want %q", store.contentType, tt.contentType)
@@ -118,14 +138,10 @@ func TestRequestUploadBadRequest(t *testing.T) {
 	for name, body := range tests {
 		t.Run(name, func(t *testing.T) {
 			users, store := &fakeUsers{}, &fakeStore{}
-			rec := requestUpload(t, users, store, body, 5, true)
+			rec := post(t, users, store, uploadURLPath, body, true)
 
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("status = %d, want %d (body %q)", rec.Code, http.StatusBadRequest, rec.Body.String())
-			}
-			var got handlers.ErrorResponse
-			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-				t.Fatalf("decode body %q: %v", rec.Body.String(), err)
 			}
 			if users.avatarID != "" || store.key != "" {
 				t.Fatalf("nothing should be saved or presigned, got avatar %q, key %q", users.avatarID, store.key)
@@ -136,12 +152,56 @@ func TestRequestUploadBadRequest(t *testing.T) {
 
 func TestRequestUploadUnauthorized(t *testing.T) {
 	users, store := &fakeUsers{}, &fakeStore{}
-	rec := requestUpload(t, users, store, `{"contentType":"image/png"}`, 0, false)
+	rec := post(t, users, store, uploadURLPath, `{"contentType":"image/png"}`, false)
 
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want %d (body %q)", rec.Code, http.StatusUnauthorized, rec.Body.String())
 	}
 	if users.avatarID != "" || store.key != "" {
 		t.Fatalf("nothing should be saved or presigned, got avatar %q, key %q", users.avatarID, store.key)
+	}
+}
+
+func TestNotifyUploaded(t *testing.T) {
+	users := &fakeUsers{avatarID: "abc.png"}
+	store := &fakeStore{existing: map[string]bool{"abc.png": true}}
+	rec := post(t, users, store, uploadedPath, "", true)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d (body %q)", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	var got UploadedResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if want := testStoragePath + "abc.png"; got.AvatarURL != want {
+		t.Fatalf("avatarUrl = %q, want %q", got.AvatarURL, want)
+	}
+}
+
+func TestNotifyUploadedErrors(t *testing.T) {
+	tests := map[string]struct {
+		users     *fakeUsers
+		store     *fakeStore
+		withToken bool
+		status    int
+	}{
+		"upload was not requested": {&fakeUsers{}, &fakeStore{}, true, http.StatusBadRequest},
+		"file is not in storage":   {&fakeUsers{avatarID: "abc.png"}, &fakeStore{}, true, http.StatusConflict},
+		"unauthorized":             {&fakeUsers{avatarID: "abc.png"}, &fakeStore{existing: map[string]bool{"abc.png": true}}, false, http.StatusUnauthorized},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			rec := post(t, tt.users, tt.store, uploadedPath, "", tt.withToken)
+
+			if rec.Code != tt.status {
+				t.Fatalf("status = %d, want %d (body %q)", rec.Code, tt.status, rec.Body.String())
+			}
+			var got handlers.ErrorResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatalf("decode body %q: %v", rec.Body.String(), err)
+			}
+		})
 	}
 }
