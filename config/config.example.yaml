@@ -23,3 +23,9 @@ auth:
   access_token_ttl: 15m
   refresh_token_ttl: 168h
   cookie_secure: false
+
+admin:
+  email: admin@example.com
+  password: "replace-with-a-strong-password"
+  first_name: Admin
+  last_name: Admin

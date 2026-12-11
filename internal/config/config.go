@@ -1,11 +1,13 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/goccy/go-yaml"
@@ -16,6 +18,7 @@ type Config struct {
 	Database DatabaseConfig `yaml:"database"`
 	Redis    RedisConfig    `yaml:"redis"`
 	Auth     AuthConfig     `yaml:"auth"`
+	Admin    AdminConfig    `yaml:"admin"`
 }
 
 type ServerConfig struct {
@@ -48,6 +51,13 @@ type AuthConfig struct {
 	CookieSecure      bool          `yaml:"cookie_secure"`
 }
 
+type AdminConfig struct {
+	Email     string `yaml:"email"`
+	Password  string `yaml:"password"`
+	FirstName string `yaml:"first_name"`
+	LastName  string `yaml:"last_name"`
+}
+
 const path = "config/config.local.yaml"
 
 func Load() (*Config, error) {
@@ -61,7 +71,27 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("parse config %q: %w", path, err)
 	}
 
+	if err := cfg.Admin.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid config %q: %w", path, err)
+	}
+
 	return &cfg, nil
+}
+
+func (a AdminConfig) Validate() error {
+	if strings.TrimSpace(a.Email) == "" {
+		return errors.New("admin.email is required")
+	}
+	if len(a.Password) < 8 || len(a.Password) > 72 {
+		return errors.New("admin.password must be between 8 and 72 bytes")
+	}
+	if strings.TrimSpace(a.FirstName) == "" {
+		return errors.New("admin.first_name is required")
+	}
+	if strings.TrimSpace(a.LastName) == "" {
+		return errors.New("admin.last_name is required")
+	}
+	return nil
 }
 
 func (s ServerConfig) Addr() string {
