@@ -1,0 +1,18 @@
+{
+  "identities": [
+    {
+      "name": "backend",
+      "credentials": [
+        {
+          "accessKey": "school-money-backend",
+          "secretKey": "school-money-backend-secret"
+        }
+      ],
+      "actions": ["Read", "Write", "List"]
+    },
+    {
+      "name": "anonymous",
+      "actions": ["Read:avatars"]
+    }
+  ]
+}

@@ -24,7 +24,28 @@ services:
       retries: 3
       start_period: 10s
       test: ["CMD", "redis-cli", "ping"]
-  
+
+  seaweedfs:
+    container_name: school-money-seaweedfs
+    image: chrislusf/seaweedfs:4.57
+    command: mini -dir=/data -bucket=uploads,avatars -s3.config=/etc/seaweedfs/s3.json -admin.ui=false -webdav=false -mq.broker=false -s3.port.iceberg=0 -s3.port.lance=0
+    volumes:
+      - seaweedfs-data:/data
+      - ./seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      interval: 10s
+      retries: 3
+      start_period: 30s
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8333/readyz"]
+
+  seaweedfs-init:
+    container_name: school-money-seaweedfs-init
+    image: chrislusf/seaweedfs:4.57
+    entrypoint: ["sh", "-c", "echo 'fs.configure -locationPrefix=/buckets/uploads/ -ttl=15m -apply' | weed shell -master=seaweedfs:9333 -filer=seaweedfs:8888"]
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+
   backend:
     container_name: school-money-backend
     depends_on:
@@ -32,10 +53,14 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      seaweedfs-init:
+        condition: service_completed_successfully
 
 
 volumes:
   postgres-data:
     driver: local
   redis-data:
+    driver: local
+  seaweedfs-data:
     driver: local
