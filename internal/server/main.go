@@ -14,7 +14,7 @@ import (
 	"school-money-posix/backend/internal/server/handlers/auth"
 	"school-money-posix/backend/internal/server/handlers/users"
 	"school-money-posix/backend/internal/server/middleware"
-	"school-money-posix/backend/internal/storage"
+	"school-money-posix/backend/internal/storage/seaweedfs"
 	"school-money-posix/backend/internal/util"
 
 	"github.com/gin-gonic/gin"
@@ -41,7 +41,11 @@ func Run(cfg *config.Config) error {
 		return fmt.Errorf("ensure admin: %w", err)
 	}
 
-	var store storage.Storage
+	store, err := seaweedfs.New(context.Background(), cfg.Storage)
+	if err != nil {
+		return fmt.Errorf("connect to storage: %w", err)
+	}
+	slog.Info("connected to storage", "endpoint", cfg.Storage.Endpoint, "publicEndpoint", cfg.Storage.PublicEndpoint)
 
 	refreshTokenRepo := token.NewRefreshTokenRepository(rdb, cfg.Auth.RefreshTokenTTL)
 	jwtManager := util.NewJWTManager([]byte(cfg.Auth.AccessTokenSecret), cfg.Auth.AccessTokenTTL)

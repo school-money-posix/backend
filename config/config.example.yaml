@@ -18,6 +18,13 @@ redis:
   password: ""
   db: 0
 
+storage:
+  endpoint: http://seaweedfs:8333
+  public_endpoint: http://localhost:8333
+  region: eu-central-1
+  access_key: school-money-backend
+  secret_key: school-money-backend-secret
+
 auth:
   access_token_secret: "replace-with-a-random-secret-of-at-least-32-bytes"
   access_token_ttl: 15m
