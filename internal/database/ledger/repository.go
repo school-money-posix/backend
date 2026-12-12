@@ -14,6 +14,8 @@ type Ledger interface {
 	GetAccount(ctx context.Context, id int64) (*model.Account, error)
 	EnsureExternalAccount(ctx context.Context) (*model.Account, error)
 	Transfer(ctx context.Context, params TransferParams) (*model.Transfer, error)
+	Deposit(ctx context.Context, accountID, amount int64, title string) (*model.Transfer, error)
+	Withdraw(ctx context.Context, accountID, amount int64, title string) (*model.Transfer, error)
 }
 
 type TransferParams struct {

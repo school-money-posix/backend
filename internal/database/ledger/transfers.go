@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"context"
+	"fmt"
 
 	"school-money-posix/backend/internal/model"
 
@@ -11,6 +12,45 @@ import (
 
 func (l *ledger) Transfer(ctx context.Context, params TransferParams) (*model.Transfer, error) {
 	return l.move(ctx, params, false)
+}
+
+func (l *ledger) Deposit(ctx context.Context, accountID, amount int64, title string) (*model.Transfer, error) {
+	externalID, err := l.externalAccountID(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	return l.move(ctx, TransferParams{
+		FromAccountID: externalID,
+		ToAccountID:   accountID,
+		Amount:        amount,
+		Kind:          model.TransferKindDeposit,
+		Title:         title,
+	}, true)
+}
+
+func (l *ledger) Withdraw(ctx context.Context, accountID, amount int64, title string) (*model.Transfer, error) {
+	externalID, err := l.externalAccountID(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	return l.move(ctx, TransferParams{
+		FromAccountID: accountID,
+		ToAccountID:   externalID,
+		Amount:        amount,
+		Kind:          model.TransferKindWithdrawal,
+		Title:         title,
+	}, true)
+}
+
+func (l *ledger) externalAccountID(ctx context.Context, counterpartyID int64) (int64, error) {
+	external, err := gorm.G[model.Account](l.db).Select("id").Where("kind = ?", model.AccountKindExternal).First(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("find external account: %w", err)
+	}
+	if external.ID == counterpartyID {
+		return 0, ErrExternalAccount
+	}
+	return external.ID, nil
 }
 
 func (l *ledger) move(ctx context.Context, params TransferParams, allowExternal bool) (*model.Transfer, error) {
