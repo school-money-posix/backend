@@ -3,8 +3,12 @@ package users
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,69 +16,312 @@ import (
 	"school-money-posix/backend/internal/server/cookies"
 	"school-money-posix/backend/internal/server/handlers"
 	"school-money-posix/backend/internal/server/middleware"
+	"school-money-posix/backend/internal/storage"
 	"school-money-posix/backend/internal/util"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
+const (
+	mePath          = "/user/me"
+	uploadURLPath   = "/user/me/avatar/upload-url"
+	uploadedPath    = "/user/me/avatar/uploaded"
+	avatarPath      = "/user/me/avatar"
+	testStorageURL  = "https://storage.test/"
+	stagedAvatarKey = "uploads/avatars/7"
+)
+
+var admin = model.User{ID: 7, FirstName: "Ada", LastName: "Admin", Email: "admin@example.com", Role: model.RoleAdmin}
+
 type fakeUsers map[int64]*model.User
+
+func newUsers(avatarID *string) fakeUsers {
+	u := admin
+	u.AvatarID = avatarID
+	return fakeUsers{u.ID: &u}
+}
 
 func (f fakeUsers) GetByID(_ context.Context, id int64) (*model.User, error) {
 	u, ok := f[id]
 	if !ok {
 		return nil, gorm.ErrRecordNotFound
 	}
-	return u, nil
+	c := *u
+	return &c, nil
 }
 
-var admin = &model.User{ID: 7, FirstName: "Ada", LastName: "Admin", Email: "admin@example.com", Role: model.RoleAdmin}
+func (f fakeUsers) SetAvatarID(_ context.Context, id int64, avatarID *string) (*string, error) {
+	u, ok := f[id]
+	if !ok {
+		return nil, gorm.ErrRecordNotFound
+	}
+	old := u.AvatarID
+	u.AvatarID = avatarID
+	return old, nil
+}
 
-func getMe(t *testing.T, userID int64) *httptest.ResponseRecorder {
+type fakeStore struct {
+	objects     map[string]bool
+	deleteErr   error
+	presigned   string
+	contentType string
+	size        int64
+	ttl         time.Duration
+}
+
+func (f *fakeStore) PresignPut(_ context.Context, bucket, key, contentType string, size int64, ttl time.Duration) (string, error) {
+	f.presigned = bucket + "/" + key
+	f.contentType = contentType
+	f.size = size
+	f.ttl = ttl
+	return testStorageURL + "upload/" + f.presigned, nil
+}
+
+func (f *fakeStore) Copy(_ context.Context, srcBucket, srcKey, dstBucket, dstKey string) error {
+	if !f.objects[srcBucket+"/"+srcKey] {
+		return storage.ErrNotFound
+	}
+	f.objects[dstBucket+"/"+dstKey] = true
+	return nil
+}
+
+func (f *fakeStore) Delete(_ context.Context, bucket, key string) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
+	delete(f.objects, bucket+"/"+key)
+	return nil
+}
+
+func (f *fakeStore) PublicURL(bucket, key string) string {
+	return testStorageURL + bucket + "/" + key
+}
+
+func serve(t *testing.T, users fakeUsers, store *fakeStore, method, path, body string, userID int64) *httptest.ResponseRecorder {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	jwt := util.NewJWTManager([]byte("test-secret-of-at-least-32-bytes-long"), time.Minute)
 
 	r := gin.New()
-	NewHandler(fakeUsers{admin.ID: admin}).RegisterRoutes(r.Group("/", middleware.Auth(jwt)))
+	NewHandler(users, store).RegisterRoutes(r.Group("/", middleware.Auth(jwt)))
 
-	token, err := jwt.Generate(userID, model.RoleUser)
-	if err != nil {
-		t.Fatalf("generate token: %v", err)
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if userID != 0 {
+		token, err := jwt.Generate(userID, model.RoleUser)
+		if err != nil {
+			t.Fatalf("generate token: %v", err)
+		}
+		req.AddCookie(&http.Cookie{Name: cookies.AccessToken, Value: token})
 	}
-	req := httptest.NewRequest(http.MethodGet, "/user/me", nil)
-	req.AddCookie(&http.Cookie{Name: cookies.AccessToken, Value: token})
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	return rec
 }
 
-func TestMe(t *testing.T) {
-	rec := getMe(t, admin.ID)
+func expectStatus(t *testing.T, rec *httptest.ResponseRecorder, status int) {
+	t.Helper()
+	if rec.Code != status {
+		t.Fatalf("status = %d, want %d (body %q)", rec.Code, status, rec.Body.String())
+	}
+}
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d (body %q)", rec.Code, http.StatusOK, rec.Body.String())
+func decode[T any](t *testing.T, rec *httptest.ResponseRecorder, status int) T {
+	t.Helper()
+	expectStatus(t, rec, status)
+	var v T
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatalf("decode body %q: %v", rec.Body.String(), err)
 	}
-	var got UserResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("decode body: %v", err)
-	}
-	if want := NewUserResponse(admin); got != want {
+	return v
+}
+
+func TestMe(t *testing.T) {
+	users, store := newUsers(nil), &fakeStore{}
+	got := decode[UserResponse](t, serve(t, users, store, http.MethodGet, mePath, "", admin.ID), http.StatusOK)
+
+	if want := NewUserResponse(users[admin.ID], store); got != want {
 		t.Fatalf("body = %+v, want %+v", got, want)
 	}
 }
 
-func TestMeDeletedUser(t *testing.T) {
-	rec := getMe(t, 99)
+func TestMeAvatarURL(t *testing.T) {
+	avatarID := "abc"
+	got := decode[UserResponse](t, serve(t, newUsers(&avatarID), &fakeStore{}, http.MethodGet, mePath, "", admin.ID), http.StatusOK)
 
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want %d (body %q)", rec.Code, http.StatusNotFound, rec.Body.String())
+	if got.AvatarURL == nil {
+		t.Fatal("avatarUrl = nil")
 	}
-	var got handlers.ErrorResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("decode body %q: %v", rec.Body.String(), err)
+	if want := testStorageURL + "avatars/abc"; *got.AvatarURL != want {
+		t.Fatalf("avatarUrl = %q, want %q", *got.AvatarURL, want)
 	}
+}
+
+func TestMeDeletedUser(t *testing.T) {
+	got := decode[handlers.ErrorResponse](t, serve(t, newUsers(nil), &fakeStore{}, http.MethodGet, mePath, "", 99), http.StatusNotFound)
+
 	if want := "user not found"; got.Error != want {
 		t.Fatalf("error = %q, want %q", got.Error, want)
+	}
+}
+
+func TestRequestAvatarUpload(t *testing.T) {
+	tests := map[string]struct {
+		contentType string
+		size        int64
+	}{
+		"png of 1 byte": {"image/png", 1},
+		"jpeg of 1 MiB": {"image/jpeg", 1 << 20},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			users, store := newUsers(nil), &fakeStore{}
+			body := fmt.Sprintf(`{"contentType":%q,"size":%d}`, tt.contentType, tt.size)
+			got := decode[AvatarUploadResponse](t, serve(t, users, store, http.MethodPost, uploadURLPath, body, admin.ID), http.StatusOK)
+
+			if want := testStorageURL + "upload/" + stagedAvatarKey; got.UploadURL != want {
+				t.Fatalf("uploadUrl = %q, want %q", got.UploadURL, want)
+			}
+			if store.contentType != tt.contentType {
+				t.Fatalf("presigned content type = %q, want %q", store.contentType, tt.contentType)
+			}
+			if store.size != tt.size {
+				t.Fatalf("presigned size = %d, want %d", store.size, tt.size)
+			}
+			if store.ttl != avatarUploadURLTTL {
+				t.Fatalf("ttl = %v, want %v", store.ttl, avatarUploadURLTTL)
+			}
+			if users[admin.ID].AvatarID != nil {
+				t.Fatalf("avatar id = %q, want it unchanged until the upload is confirmed", *users[admin.ID].AvatarID)
+			}
+		})
+	}
+}
+
+func TestRequestAvatarUploadRejected(t *testing.T) {
+	tests := map[string]struct {
+		body   string
+		userID int64
+		status int
+	}{
+		"unsupported type": {`{"contentType":"image/gif","size":100}`, admin.ID, http.StatusBadRequest},
+		"missing type":     {`{"size":100}`, admin.ID, http.StatusBadRequest},
+		"missing size":     {`{"contentType":"image/png"}`, admin.ID, http.StatusBadRequest},
+		"negative size":    {`{"contentType":"image/png","size":-1}`, admin.ID, http.StatusBadRequest},
+		"over 1 MiB":       {`{"contentType":"image/png","size":1048577}`, admin.ID, http.StatusBadRequest},
+		"invalid json":     {`not json`, admin.ID, http.StatusBadRequest},
+		"unauthorized":     {`{"contentType":"image/png","size":100}`, 0, http.StatusUnauthorized},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			store := &fakeStore{}
+			decode[handlers.ErrorResponse](t, serve(t, newUsers(nil), store, http.MethodPost, uploadURLPath, tt.body, tt.userID), tt.status)
+
+			if store.presigned != "" {
+				t.Fatalf("presigned %q, want nothing presigned", store.presigned)
+			}
+		})
+	}
+}
+
+func TestConfirmAvatarUpload(t *testing.T) {
+	tests := map[string]struct {
+		deleteErr error
+		kept      []string
+	}{
+		"replaces avatar":      {nil, nil},
+		"storage delete fails": {errors.New("storage down"), []string{stagedAvatarKey, "avatars/old"}},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			oldID := "old"
+			users := newUsers(&oldID)
+			store := &fakeStore{objects: map[string]bool{stagedAvatarKey: true, "avatars/old": true}, deleteErr: tt.deleteErr}
+			expectStatus(t, serve(t, users, store, http.MethodPost, uploadedPath, "", admin.ID), http.StatusNoContent)
+
+			newID := users[admin.ID].AvatarID
+			if newID == nil || *newID == oldID {
+				t.Fatalf("avatar id was not replaced")
+			}
+			want := map[string]bool{"avatars/" + *newID: true}
+			for _, key := range tt.kept {
+				want[key] = true
+			}
+			if !maps.Equal(store.objects, want) {
+				t.Fatalf("objects = %v, want %v", store.objects, want)
+			}
+		})
+	}
+}
+
+func TestConfirmAvatarUploadRejected(t *testing.T) {
+	tests := map[string]struct {
+		userID int64
+		status int
+	}{
+		"file is not uploaded": {admin.ID, http.StatusConflict},
+		"unauthorized":         {0, http.StatusUnauthorized},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			oldID := "old"
+			users := newUsers(&oldID)
+			store := &fakeStore{objects: map[string]bool{"avatars/old": true}}
+			decode[handlers.ErrorResponse](t, serve(t, users, store, http.MethodPost, uploadedPath, "", tt.userID), tt.status)
+
+			if got := *users[admin.ID].AvatarID; got != oldID {
+				t.Fatalf("avatar id = %q, want %q", got, oldID)
+			}
+			if want := map[string]bool{"avatars/old": true}; !maps.Equal(store.objects, want) {
+				t.Fatalf("objects = %v, want %v", store.objects, want)
+			}
+		})
+	}
+}
+
+func TestDeleteAvatar(t *testing.T) {
+	oldID := "old"
+	tests := map[string]struct {
+		avatarID  *string
+		deleteErr error
+		want      map[string]bool
+	}{
+		"removes avatar":       {&oldID, nil, map[string]bool{"avatars/other": true}},
+		"no avatar":            {nil, nil, map[string]bool{"avatars/old": true, "avatars/other": true}},
+		"storage delete fails": {&oldID, errors.New("storage down"), map[string]bool{"avatars/old": true, "avatars/other": true}},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			users := newUsers(tt.avatarID)
+			store := &fakeStore{objects: map[string]bool{"avatars/old": true, "avatars/other": true}, deleteErr: tt.deleteErr}
+			expectStatus(t, serve(t, users, store, http.MethodDelete, avatarPath, "", admin.ID), http.StatusNoContent)
+
+			if got := users[admin.ID].AvatarID; got != nil {
+				t.Fatalf("avatar id = %q, want nil", *got)
+			}
+			if !maps.Equal(store.objects, tt.want) {
+				t.Fatalf("objects = %v, want %v", store.objects, tt.want)
+			}
+		})
+	}
+}
+
+func TestDeleteAvatarUnauthorized(t *testing.T) {
+	oldID := "old"
+	users := newUsers(&oldID)
+	store := &fakeStore{objects: map[string]bool{"avatars/old": true}}
+	decode[handlers.ErrorResponse](t, serve(t, users, store, http.MethodDelete, avatarPath, "", 0), http.StatusUnauthorized)
+
+	if got := users[admin.ID].AvatarID; got == nil || *got != oldID {
+		t.Fatalf("avatar id = %v, want %q", got, oldID)
+	}
+	if want := map[string]bool{"avatars/old": true}; !maps.Equal(store.objects, want) {
+		t.Fatalf("objects = %v, want %v", store.objects, want)
 	}
 }

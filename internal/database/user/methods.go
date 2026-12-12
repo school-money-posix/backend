@@ -49,7 +49,14 @@ func (r *userRepository) SetRole(ctx context.Context, id int64, role model.Role)
 	return err
 }
 
-func (r *userRepository) SetAvatarID(ctx context.Context, id int64, avatarID string) error {
-	_, err := gorm.G[model.User](r.db).Where("id = ?", id).Update(ctx, "avatar_id", avatarID)
-	return err
+func (r *userRepository) SetAvatarID(ctx context.Context, id int64, avatarID *string) (*string, error) {
+	var old model.User
+	err := gorm.G[model.User](r.db).Raw("UPDATE users SET avatar_id = ? WHERE id = ? RETURNING old.id, old.avatar_id", avatarID, id).Scan(ctx, &old)
+	if err != nil {
+		return nil, err
+	}
+	if old.ID == 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return old.AvatarID, nil
 }

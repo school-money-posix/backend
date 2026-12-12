@@ -12,6 +12,7 @@ import (
 	"school-money-posix/backend/internal/server/cookies"
 	"school-money-posix/backend/internal/server/handlers"
 	"school-money-posix/backend/internal/server/handlers/users"
+	"school-money-posix/backend/internal/storage"
 	"school-money-posix/backend/internal/util"
 
 	"github.com/gin-gonic/gin"
@@ -24,14 +25,16 @@ const basePath = "/auth"
 
 type Handler struct {
 	users         user.UserRepository
+	store         storage.Storage
 	refreshTokens token.RefreshTokenRepository
 	accessTokens  *util.JWTManager
 	cfg           config.AuthConfig
 }
 
-func NewHandler(users user.UserRepository, refreshTokens token.RefreshTokenRepository, accessTokens *util.JWTManager, cfg config.AuthConfig) *Handler {
+func NewHandler(users user.UserRepository, store storage.Storage, refreshTokens token.RefreshTokenRepository, accessTokens *util.JWTManager, cfg config.AuthConfig) *Handler {
 	return &Handler{
 		users:         users,
+		store:         store,
 		refreshTokens: refreshTokens,
 		accessTokens:  accessTokens,
 		cfg:           cfg,
@@ -88,7 +91,7 @@ func (h *Handler) Signup(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusCreated, users.NewUserResponse(u))
+	ctx.JSON(http.StatusCreated, users.NewUserResponse(u, h.store))
 }
 
 // @Tags auth
@@ -128,7 +131,7 @@ func (h *Handler) Login(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, users.NewUserResponse(u))
+	ctx.JSON(http.StatusOK, users.NewUserResponse(u, h.store))
 }
 
 // @Tags auth

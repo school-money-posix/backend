@@ -1,5 +1,6 @@
 [build]
-cmd = "swag init --outputTypes json && go run ."
+cmd = "swag init --outputTypes json && go build -o ./tmp/main ."
+bin = "./tmp/main"
 dir = "."
 include_ext = ["go"]
 exclude_dir = ["assets", "tmp", "vendor", "testdata", "docs"]
