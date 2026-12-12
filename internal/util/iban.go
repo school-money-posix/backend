@@ -7,8 +7,8 @@ import (
 )
 
 const (
-	ibanLength = 28
-	ibanBankCode = "99900000"
+	ibanLength        = 28
+	ibanBankCode      = "99900000"
 	ibanCountryDigits = "2521"
 )
 
