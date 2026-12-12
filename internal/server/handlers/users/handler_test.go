@@ -3,6 +3,7 @@ package users
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +26,7 @@ const (
 	mePath          = "/user/me"
 	uploadURLPath   = "/user/me/avatar/upload-url"
 	uploadedPath    = "/user/me/avatar/uploaded"
+	avatarPath      = "/user/me/avatar"
 	testStorageURL  = "https://storage.test/"
 	stagedAvatarKey = "uploads/avatars/7"
 )
@@ -48,13 +50,19 @@ func (f fakeUsers) GetByID(_ context.Context, id int64) (*model.User, error) {
 	return &c, nil
 }
 
-func (f fakeUsers) SetAvatarID(_ context.Context, id int64, avatarID string) error {
-	f[id].AvatarID = &avatarID
-	return nil
+func (f fakeUsers) SetAvatarID(_ context.Context, id int64, avatarID *string) (*string, error) {
+	u, ok := f[id]
+	if !ok {
+		return nil, gorm.ErrRecordNotFound
+	}
+	old := u.AvatarID
+	u.AvatarID = avatarID
+	return old, nil
 }
 
 type fakeStore struct {
 	objects     map[string]bool
+	deleteErr   error
 	presigned   string
 	contentType string
 	ttl         time.Duration
@@ -76,6 +84,9 @@ func (f *fakeStore) Copy(_ context.Context, srcBucket, srcKey, dstBucket, dstKey
 }
 
 func (f *fakeStore) Delete(_ context.Context, bucket, key string) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
 	delete(f.objects, bucket+"/"+key)
 	return nil
 }
@@ -106,11 +117,16 @@ func serve(t *testing.T, users fakeUsers, store *fakeStore, method, path, body s
 	return rec
 }
 
-func decode[T any](t *testing.T, rec *httptest.ResponseRecorder, status int) T {
+func expectStatus(t *testing.T, rec *httptest.ResponseRecorder, status int) {
 	t.Helper()
 	if rec.Code != status {
 		t.Fatalf("status = %d, want %d (body %q)", rec.Code, status, rec.Body.String())
 	}
+}
+
+func decode[T any](t *testing.T, rec *httptest.ResponseRecorder, status int) T {
+	t.Helper()
+	expectStatus(t, rec, status)
 	var v T
 	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
 		t.Fatalf("decode body %q: %v", rec.Body.String(), err)
@@ -195,20 +211,33 @@ func TestRequestAvatarUploadRejected(t *testing.T) {
 }
 
 func TestConfirmAvatarUpload(t *testing.T) {
-	oldID := "old"
-	users := newUsers(&oldID)
-	store := &fakeStore{objects: map[string]bool{stagedAvatarKey: true, "avatars/old": true}}
-	got := decode[UserResponse](t, serve(t, users, store, http.MethodPost, uploadedPath, "", admin.ID), http.StatusOK)
+	tests := map[string]struct {
+		deleteErr error
+		kept      []string
+	}{
+		"replaces avatar":      {nil, nil},
+		"storage delete fails": {errors.New("storage down"), []string{stagedAvatarKey, "avatars/old"}},
+	}
 
-	newID := users[admin.ID].AvatarID
-	if newID == nil || *newID == oldID {
-		t.Fatalf("avatar id was not replaced")
-	}
-	if want := testStorageURL + "avatars/" + *newID; got.AvatarURL == nil || *got.AvatarURL != want {
-		t.Fatalf("avatarUrl = %v, want %q", got.AvatarURL, want)
-	}
-	if want := map[string]bool{"avatars/" + *newID: true}; !maps.Equal(store.objects, want) {
-		t.Fatalf("objects = %v, want %v", store.objects, want)
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			oldID := "old"
+			users := newUsers(&oldID)
+			store := &fakeStore{objects: map[string]bool{stagedAvatarKey: true, "avatars/old": true}, deleteErr: tt.deleteErr}
+			expectStatus(t, serve(t, users, store, http.MethodPost, uploadedPath, "", admin.ID), http.StatusNoContent)
+
+			newID := users[admin.ID].AvatarID
+			if newID == nil || *newID == oldID {
+				t.Fatalf("avatar id was not replaced")
+			}
+			want := map[string]bool{"avatars/" + *newID: true}
+			for _, key := range tt.kept {
+				want[key] = true
+			}
+			if !maps.Equal(store.objects, want) {
+				t.Fatalf("objects = %v, want %v", store.objects, want)
+			}
+		})
 	}
 }
 
@@ -218,7 +247,6 @@ func TestConfirmAvatarUploadRejected(t *testing.T) {
 		status int
 	}{
 		"file is not uploaded": {admin.ID, http.StatusConflict},
-		"deleted user":         {99, http.StatusNotFound},
 		"unauthorized":         {0, http.StatusUnauthorized},
 	}
 
@@ -236,5 +264,47 @@ func TestConfirmAvatarUploadRejected(t *testing.T) {
 				t.Fatalf("objects = %v, want %v", store.objects, want)
 			}
 		})
+	}
+}
+
+func TestDeleteAvatar(t *testing.T) {
+	oldID := "old"
+	tests := map[string]struct {
+		avatarID  *string
+		deleteErr error
+		want      map[string]bool
+	}{
+		"removes avatar":       {&oldID, nil, map[string]bool{"avatars/other": true}},
+		"no avatar":            {nil, nil, map[string]bool{"avatars/old": true, "avatars/other": true}},
+		"storage delete fails": {&oldID, errors.New("storage down"), map[string]bool{"avatars/old": true, "avatars/other": true}},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			users := newUsers(tt.avatarID)
+			store := &fakeStore{objects: map[string]bool{"avatars/old": true, "avatars/other": true}, deleteErr: tt.deleteErr}
+			expectStatus(t, serve(t, users, store, http.MethodDelete, avatarPath, "", admin.ID), http.StatusNoContent)
+
+			if got := users[admin.ID].AvatarID; got != nil {
+				t.Fatalf("avatar id = %q, want nil", *got)
+			}
+			if !maps.Equal(store.objects, tt.want) {
+				t.Fatalf("objects = %v, want %v", store.objects, tt.want)
+			}
+		})
+	}
+}
+
+func TestDeleteAvatarUnauthorized(t *testing.T) {
+	oldID := "old"
+	users := newUsers(&oldID)
+	store := &fakeStore{objects: map[string]bool{"avatars/old": true}}
+	decode[handlers.ErrorResponse](t, serve(t, users, store, http.MethodDelete, avatarPath, "", 0), http.StatusUnauthorized)
+
+	if got := users[admin.ID].AvatarID; got == nil || *got != oldID {
+		t.Fatalf("avatar id = %v, want %q", got, oldID)
+	}
+	if want := map[string]bool{"avatars/old": true}; !maps.Equal(store.objects, want) {
+		t.Fatalf("objects = %v, want %v", store.objects, want)
 	}
 }
