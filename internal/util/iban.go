@@ -12,7 +12,7 @@ const (
 	ibanCountryDigits = "2521"
 )
 
-var ibanAccountNumberSpace = big.NewInt(10_000_000_000_000_000) // 16 digits
+var ibanAccountNumberSpace = big.NewInt(10_000_000_000_000_000) 
 
 func NewIBAN() string {
 	n, err := rand.Int(rand.Reader, ibanAccountNumberSpace)
