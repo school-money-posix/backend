@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"school-money-posix/backend/internal/config"
+	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/database/user"
 	"school-money-posix/backend/internal/model"
 
@@ -46,5 +47,14 @@ func EnsureAdmin(ctx context.Context, users user.UserRepository, cfg config.Admi
 		return fmt.Errorf("create admin: %w", err)
 	}
 	slog.Info("created admin user", "user_id", admin.ID)
+	return nil
+}
+
+func EnsureExternalAccount(ctx context.Context, accounts ledger.Ledger) error {
+	external, err := accounts.EnsureExternalAccount(ctx)
+	if err != nil {
+		return err
+	}
+	slog.Info("external account ready", "account_id", external.ID, "iban", external.IBAN)
 	return nil
 }
