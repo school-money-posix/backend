@@ -10,6 +10,7 @@ import (
 	"school-money-posix/backend/internal/cache/token"
 	"school-money-posix/backend/internal/config"
 	"school-money-posix/backend/internal/database"
+	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/database/user"
 	"school-money-posix/backend/internal/server/handlers/auth"
 	"school-money-posix/backend/internal/server/handlers/users"
@@ -39,6 +40,11 @@ func Run(cfg *config.Config) error {
 	userRepo := user.NewUserRepository(db)
 	if err := database.EnsureAdmin(context.Background(), userRepo, cfg.Admin); err != nil {
 		return fmt.Errorf("ensure admin: %w", err)
+	}
+
+	accounts := ledger.New(db)
+	if err := database.EnsureExternalAccount(context.Background(), accounts); err != nil {
+		return fmt.Errorf("ensure external account: %w", err)
 	}
 
 	store, err := seaweedfs.New(context.Background(), cfg.Storage)

@@ -27,12 +27,8 @@ func TestAccountConstraints(t *testing.T) {
 			wantErr:  gorm.ErrCheckConstraintViolated,
 		},
 		{
-			name:     "external account can go negative",
-			accounts: []model.Account{{Kind: model.AccountKindExternal, Balance: -1}},
-		},
-		{
 			name:     "only one external account",
-			accounts: []model.Account{{Kind: model.AccountKindExternal}, {Kind: model.AccountKindExternal}},
+			accounts: []model.Account{{Kind: model.AccountKindExternal}},
 			wantErr:  gorm.ErrDuplicatedKey,
 		},
 		{
@@ -46,7 +42,7 @@ func TestAccountConstraints(t *testing.T) {
 			db := dbtest.DB(t)
 			var err error
 			for _, a := range tt.accounts {
-				if err = createAccount(t, db, a); err != nil {
+				if _, err = createAccount(t, db, a); err != nil {
 					break
 				}
 			}
@@ -57,31 +53,45 @@ func TestAccountConstraints(t *testing.T) {
 	}
 }
 
+func TestExternalAccountCanGoNegative(t *testing.T) {
+	db := dbtest.DB(t)
+	n, err := gorm.G[model.Account](db).Where("kind = ?", model.AccountKindExternal).Update(t.Context(), "balance", -1)
+	if err != nil {
+		t.Fatalf("update external balance: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("updated %d external accounts, want 1", n)
+	}
+}
+
 func TestTransferConstraints(t *testing.T) {
 	tests := []struct {
 		name    string
-		from    int64
-		to      int64
+		from    string
+		to      string
 		amount  int64
 		wantErr error
 	}{
-		{name: "valid", from: 1, to: 2, amount: 1},
-		{name: "amount must be positive", from: 1, to: 2, amount: 0, wantErr: gorm.ErrCheckConstraintViolated},
-		{name: "accounts must differ", from: 1, to: 1, amount: 1, wantErr: gorm.ErrCheckConstraintViolated},
-		{name: "account must exist", from: 1, to: 99, amount: 1, wantErr: gorm.ErrForeignKeyViolated},
+		{name: "valid", from: "a", to: "b", amount: 1},
+		{name: "amount must be positive", from: "a", to: "b", amount: 0, wantErr: gorm.ErrCheckConstraintViolated},
+		{name: "accounts must differ", from: "a", to: "a", amount: 1, wantErr: gorm.ErrCheckConstraintViolated},
+		{name: "account must exist", from: "a", to: "missing", amount: 1, wantErr: gorm.ErrForeignKeyViolated},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			db := dbtest.DB(t)
-			for range 2 {
-				if err := createAccount(t, db, model.Account{}); err != nil {
+			ids := map[string]int64{"missing": -1}
+			for _, name := range []string{"a", "b"} {
+				id, err := createAccount(t, db, model.Account{})
+				if err != nil {
 					t.Fatalf("create account: %v", err)
 				}
+				ids[name] = id
 			}
 
 			err := gorm.G[model.Transfer](db).Create(t.Context(), &model.Transfer{
-				FromAccountID: tt.from,
-				ToAccountID:   tt.to,
+				FromAccountID: ids[tt.from],
+				ToAccountID:   ids[tt.to],
 				Amount:        tt.amount,
 				Kind:          model.TransferKindTransfer,
 				Title:         "test",
@@ -93,10 +103,11 @@ func TestTransferConstraints(t *testing.T) {
 	}
 }
 
-func createAccount(t *testing.T, db *gorm.DB, a model.Account) error {
+func createAccount(t *testing.T, db *gorm.DB, a model.Account) (int64, error) {
 	t.Helper()
 	if a.IBAN == "" {
 		a.IBAN = util.NewIBAN()
 	}
-	return gorm.G[model.Account](db).Create(t.Context(), &a)
+	err := gorm.G[model.Account](db).Create(t.Context(), &a)
+	return a.ID, err
 }
