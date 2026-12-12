@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"school-money-posix/backend/internal/config"
-	"school-money-posix/backend/internal/model"
 
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -26,7 +25,7 @@ func NewPostgres(cfg config.DatabaseConfig) (*gorm.DB, error) {
 	sqlDB.SetMaxIdleConns(cfg.MaxIdleConns)
 	sqlDB.SetMaxOpenConns(cfg.MaxOpenConns)
 
-	if err := db.AutoMigrate(&model.User{}); err != nil {
+	if err := Migrate(db); err != nil {
 		return nil, fmt.Errorf("auto migrate: %w", err)
 	}
 
