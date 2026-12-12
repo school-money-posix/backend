@@ -13,6 +13,15 @@ type Ledger interface {
 	CreateAccount(ctx context.Context) (*model.Account, error)
 	GetAccount(ctx context.Context, id int64) (*model.Account, error)
 	EnsureExternalAccount(ctx context.Context) (*model.Account, error)
+	Transfer(ctx context.Context, params TransferParams) (*model.Transfer, error)
+}
+
+type TransferParams struct {
+	FromAccountID int64
+	ToAccountID   int64
+	Amount        int64
+	Kind          model.TransferKind
+	Title         string
 }
 
 type ledger struct {
