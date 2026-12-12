@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -65,12 +66,14 @@ type fakeStore struct {
 	deleteErr   error
 	presigned   string
 	contentType string
+	size        int64
 	ttl         time.Duration
 }
 
-func (f *fakeStore) PresignPut(_ context.Context, bucket, key, contentType string, ttl time.Duration) (string, error) {
+func (f *fakeStore) PresignPut(_ context.Context, bucket, key, contentType string, size int64, ttl time.Duration) (string, error) {
 	f.presigned = bucket + "/" + key
 	f.contentType = contentType
+	f.size = size
 	f.ttl = ttl
 	return testStorageURL + "upload/" + f.presigned, nil
 }
@@ -164,17 +167,28 @@ func TestMeDeletedUser(t *testing.T) {
 }
 
 func TestRequestAvatarUpload(t *testing.T) {
-	for _, contentType := range []string{"image/png", "image/jpeg"} {
-		t.Run(contentType, func(t *testing.T) {
+	tests := map[string]struct {
+		contentType string
+		size        int64
+	}{
+		"png of 1 byte": {"image/png", 1},
+		"jpeg of 1 MiB": {"image/jpeg", 1 << 20},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
 			users, store := newUsers(nil), &fakeStore{}
-			rec := serve(t, users, store, http.MethodPost, uploadURLPath, `{"contentType":"`+contentType+`"}`, admin.ID)
-			got := decode[AvatarUploadResponse](t, rec, http.StatusOK)
+			body := fmt.Sprintf(`{"contentType":%q,"size":%d}`, tt.contentType, tt.size)
+			got := decode[AvatarUploadResponse](t, serve(t, users, store, http.MethodPost, uploadURLPath, body, admin.ID), http.StatusOK)
 
 			if want := testStorageURL + "upload/" + stagedAvatarKey; got.UploadURL != want {
 				t.Fatalf("uploadUrl = %q, want %q", got.UploadURL, want)
 			}
-			if store.contentType != contentType {
-				t.Fatalf("presigned content type = %q, want %q", store.contentType, contentType)
+			if store.contentType != tt.contentType {
+				t.Fatalf("presigned content type = %q, want %q", store.contentType, tt.contentType)
+			}
+			if store.size != tt.size {
+				t.Fatalf("presigned size = %d, want %d", store.size, tt.size)
 			}
 			if store.ttl != avatarUploadURLTTL {
 				t.Fatalf("ttl = %v, want %v", store.ttl, avatarUploadURLTTL)
@@ -192,10 +206,13 @@ func TestRequestAvatarUploadRejected(t *testing.T) {
 		userID int64
 		status int
 	}{
-		"unsupported type": {`{"contentType":"image/gif"}`, admin.ID, http.StatusBadRequest},
-		"missing type":     {`{}`, admin.ID, http.StatusBadRequest},
+		"unsupported type": {`{"contentType":"image/gif","size":100}`, admin.ID, http.StatusBadRequest},
+		"missing type":     {`{"size":100}`, admin.ID, http.StatusBadRequest},
+		"missing size":     {`{"contentType":"image/png"}`, admin.ID, http.StatusBadRequest},
+		"negative size":    {`{"contentType":"image/png","size":-1}`, admin.ID, http.StatusBadRequest},
+		"over 1 MiB":       {`{"contentType":"image/png","size":1048577}`, admin.ID, http.StatusBadRequest},
 		"invalid json":     {`not json`, admin.ID, http.StatusBadRequest},
-		"unauthorized":     {`{"contentType":"image/png"}`, 0, http.StatusUnauthorized},
+		"unauthorized":     {`{"contentType":"image/png","size":100}`, 0, http.StatusUnauthorized},
 	}
 
 	for name, tt := range tests {

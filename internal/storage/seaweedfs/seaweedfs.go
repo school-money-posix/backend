@@ -54,11 +54,12 @@ func newClient(cfg config.StorageConfig, endpoint string) *s3.Client {
 	})
 }
 
-func (s *Storage) PresignPut(ctx context.Context, bucket, key, contentType string, ttl time.Duration) (string, error) {
+func (s *Storage) PresignPut(ctx context.Context, bucket, key, contentType string, size int64, ttl time.Duration) (string, error) {
 	req, err := s.presigner.PresignPutObject(ctx, &s3.PutObjectInput{
-		Bucket:      aws.String(bucket),
-		Key:         aws.String(key),
-		ContentType: aws.String(contentType),
+		Bucket:        aws.String(bucket),
+		Key:           aws.String(key),
+		ContentType:   aws.String(contentType),
+		ContentLength: aws.Int64(size),
 	}, s3.WithPresignExpires(ttl))
 	if err != nil {
 		return "", err

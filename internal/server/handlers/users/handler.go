@@ -90,7 +90,7 @@ func (h *Handler) Me(ctx *gin.Context) {
 }
 
 // @Tags users
-// @Param body body AvatarUploadRequest true "avatar content type"
+// @Param body body AvatarUploadRequest true "avatar content type and size in bytes (max 1 MiB)"
 // @Success 200 {object} AvatarUploadResponse
 // @Failure 400,401,500 {object} handlers.ErrorResponse
 // @Router /user/me/avatar/upload-url [post]
@@ -107,7 +107,7 @@ func (h *Handler) RequestAvatarUpload(ctx *gin.Context) {
 		return
 	}
 
-	uploadURL, err := h.store.PresignPut(ctx.Request.Context(), storage.UploadsBucket, avatarUploadKey(userID), req.ContentType, avatarUploadURLTTL)
+	uploadURL, err := h.store.PresignPut(ctx.Request.Context(), storage.UploadsBucket, avatarUploadKey(userID), req.ContentType, req.Size, avatarUploadURLTTL)
 	if err != nil {
 		handlers.InternalError(ctx, "presign avatar upload", err)
 		return

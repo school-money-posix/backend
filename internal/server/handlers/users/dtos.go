@@ -16,6 +16,7 @@ type UserResponse struct {
 
 type AvatarUploadRequest struct {
 	ContentType string `json:"contentType" binding:"required,oneof=image/jpeg image/png"`
+	Size        int64  `json:"size" binding:"required,min=1,max=1048576"`
 }
 
 type AvatarUploadResponse struct {
