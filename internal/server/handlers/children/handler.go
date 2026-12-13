@@ -282,16 +282,10 @@ func (h *Handler) swapAvatar(childID int64) avatar.SwapFunc {
 	}
 }
 
-// avatarUploadKey is where a Parent's new avatar for a Child waits in the uploads bucket until it
-// is confirmed. Each Parent has their own key, so one cannot confirm the other's upload, and the
-// "child-avatars/" prefix keeps it apart from User avatars, staged under "avatars/".
 func avatarUploadKey(childID, parentID int64) string {
 	return "child-avatars/" + strconv.FormatInt(childID, 10) + "/" + strconv.FormatInt(parentID, 10)
 }
 
-// childOfCurrentUser loads the Child from the :id path parameter and returns it with the current
-// user's id. It answers 404 when the current user is not its Parent, so Child ids cannot be
-// probed, and returns false after writing any error response.
 func (h *Handler) childOfCurrentUser(ctx *gin.Context) (*model.Child, int64, bool) {
 	userID, ok := middleware.UserID(ctx)
 	if !ok {

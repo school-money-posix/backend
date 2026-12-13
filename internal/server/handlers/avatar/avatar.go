@@ -1,6 +1,3 @@
-// Package avatar serves the avatar upload flow shared by everything that has an avatar:
-// the client asks for a presigned upload URL, puts the file into the uploads bucket,
-// then confirms, and the file is copied into the public avatars bucket under a new id.
 package avatar
 
 import (
@@ -20,17 +17,13 @@ import (
 
 const UploadURLTTL = 5 * time.Minute
 
-// SwapFunc stores the new avatar id (nil clears it) and returns the previous one.
 type SwapFunc func(ctx context.Context, avatarID *string) (*string, error)
 
 type Uploads struct {
-	Store storage.Storage
-	// NotFound is the 404 message for when SwapFunc returns gorm.ErrRecordNotFound, that is when
-	// the avatar's owner is gone, e.g. "user not found".
+	Store    storage.Storage
 	NotFound string
 }
 
-// URL returns the public URL of an avatar, or nil when there is none.
 func URL(store storage.Storage, avatarID *string) *string {
 	if avatarID == nil {
 		return nil
@@ -39,7 +32,6 @@ func URL(store storage.Storage, avatarID *string) *string {
 	return &url
 }
 
-// RequestUpload answers with a presigned URL for putting the file at stagingKey in the uploads bucket.
 func (u Uploads) RequestUpload(ctx *gin.Context, stagingKey string) {
 	var req UploadRequest
 	if err := ctx.ShouldBindJSON(&req); err != nil {
@@ -56,8 +48,6 @@ func (u Uploads) RequestUpload(ctx *gin.Context, stagingKey string) {
 	ctx.JSON(http.StatusOK, UploadResponse{UploadURL: uploadURL})
 }
 
-// ConfirmUpload moves the file at stagingKey into the avatars bucket, swaps the avatar id
-// and deletes the previous avatar.
 func (u Uploads) ConfirmUpload(ctx *gin.Context, stagingKey string, swap SwapFunc) {
 	avatarID := util.NewID()
 	err := u.Store.Copy(ctx.Request.Context(), storage.UploadsBucket, stagingKey, storage.AvatarsBucket, avatarID)
@@ -83,7 +73,6 @@ func (u Uploads) ConfirmUpload(ctx *gin.Context, stagingKey string, swap SwapFun
 	ctx.Status(http.StatusNoContent)
 }
 
-// Delete clears the avatar id and deletes the avatar file.
 func (u Uploads) Delete(ctx *gin.Context, swap SwapFunc) {
 	oldAvatarID, err := swap(ctx.Request.Context(), nil)
 	if err != nil {
@@ -96,8 +85,6 @@ func (u Uploads) Delete(ctx *gin.Context, swap SwapFunc) {
 	ctx.Status(http.StatusNoContent)
 }
 
-// DeleteFile removes an avatar file, if any. Storage errors are only logged: the id is
-// already gone, so a leftover file is harmless.
 func (u Uploads) DeleteFile(ctx context.Context, avatarID *string) {
 	if avatarID != nil {
 		u.deleteObject(ctx, storage.AvatarsBucket, *avatarID)

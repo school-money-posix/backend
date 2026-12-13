@@ -16,8 +16,6 @@ type ChildRequest struct {
 	BirthDate string `json:"birthDate" binding:"required" example:"2017-03-09"`
 }
 
-// toChild trims the names and checks what binding tags cannot: non-blank names and a real,
-// past birth date.
 func (r ChildRequest) toChild(now time.Time) (model.Child, error) {
 	c := model.Child{FirstName: strings.TrimSpace(r.FirstName), LastName: strings.TrimSpace(r.LastName)}
 	if c.FirstName == "" || c.LastName == "" {
@@ -28,7 +26,6 @@ func (r ChildRequest) toChild(now time.Time) (model.Child, error) {
 	if err != nil {
 		return c, errors.New("birthDate must be a date in YYYY-MM-DD format")
 	}
-	// A date is in the past once it has begun somewhere: the earliest time zone is UTC+14.
 	if birthDate.After(now.Add(14 * time.Hour)) {
 		return c, errors.New("birthDate must not be in the future")
 	}

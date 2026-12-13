@@ -32,9 +32,7 @@ var (
 	marek = model.User{ID: 3, FirstName: "Marek", LastName: "Wójcik", Email: "marek@example.com"}
 )
 
-// fakeChildren keeps Children and their Parent links in memory, the way the repository does.
 type fakeChildren struct {
-	// avatarGone makes SetAvatarID act as if the Child was deleted after the Parent check.
 	avatarGone bool
 	users      map[int64]model.User
 	children   map[int64]*model.Child
@@ -74,7 +72,7 @@ func (f *fakeChildren) ListByParent(_ context.Context, parentID int64) ([]model.
 	for id := int64(1); id <= f.nextID; id++ {
 		if c, ok := f.children[id]; ok && isParent(c, parentID) {
 			cp := *c
-			cp.Parents = nil // the list query does not load Parents
+			cp.Parents = nil
 			out = append(out, cp)
 		}
 	}
@@ -99,7 +97,6 @@ func (f *fakeChildren) Delete(_ context.Context, id int64) (*string, error) {
 	return c.AvatarID, nil
 }
 
-// GetByEmail makes fakeChildren the Users store too, so both share one set of Users.
 func (f *fakeChildren) GetByEmail(_ context.Context, email string) (*model.User, error) {
 	for _, u := range f.users {
 		if u.Email == util.NormalizeEmail(email) {
@@ -140,7 +137,6 @@ func (f *fakeChildren) GetForParent(_ context.Context, id, parentID int64) (*mod
 	return &cp, nil
 }
 
-// fakeStore keeps "bucket/key" of every stored object and the last presigned upload.
 type fakeStore struct {
 	objects   map[string]bool
 	presigned string
@@ -251,7 +247,6 @@ func TestCreateChildRejected(t *testing.T) {
 }
 
 func TestCreateChildBornToday(t *testing.T) {
-	// "Today" anywhere on Earth must be accepted, including where it is already tomorrow in UTC.
 	for _, today := range []time.Time{time.Now().UTC(), time.Now().Add(13 * time.Hour)} {
 		body := `{"firstName":"Ola","lastName":"Nowak","birthDate":"` + today.Format(time.DateOnly) + `"}`
 		decode[map[string]any](t, serve(t, newChildren(), http.MethodPost, childrenPath, body, anna.ID), http.StatusCreated)
@@ -356,7 +351,6 @@ func TestUpdateChild(t *testing.T) {
 		},
 	}
 	assertJSON(t, got, want)
-	// The other Parent sees the change.
 	assertJSON(t, decode[map[string]any](t, serve(t, children, http.MethodGet, childrenPath+"/1", "", anna.ID), http.StatusOK), want)
 }
 
@@ -465,7 +459,6 @@ func TestAddParent(t *testing.T) {
 		t.Fatalf("status = %d, want 204 (body %q)", rec.Code, rec.Body.String())
 	}
 
-	// The new Parent sees the Child at once, and both are listed as Parents.
 	list := decode[[]map[string]any](t, serve(t, children, http.MethodGet, childrenPath, "", piotr.ID), http.StatusOK)
 	if len(list) != 1 || list[0]["id"] != 1.0 {
 		t.Fatalf("new parent's children = %v, want child 1", list)
@@ -518,13 +511,11 @@ func TestAddParentRejected(t *testing.T) {
 	}
 }
 
-// Each Parent stages a Child avatar under their own key.
 const (
 	annaStaged  = "uploads/child-avatars/1/1"
 	piotrStaged = "uploads/child-avatars/1/2"
 )
 
-// avatarFixture: Child 1 (Parents Anna and Piotr) with avatar "old", Child 2 (Parent Piotr only).
 func avatarFixture() *fakeChildren {
 	children := newChildren()
 	oldID := "old"
@@ -586,7 +577,6 @@ func TestConfirmChildAvatarUpload(t *testing.T) {
 	if newID == nil || *newID == "old" {
 		t.Fatal("avatar id was not replaced")
 	}
-	// The old avatar and the staged file are gone; the other Parent's and a User's staged files are untouched.
 	if want := map[string]bool{"avatars/" + *newID: true, annaStaged: true, "uploads/avatars/1": true}; !maps.Equal(store.objects, want) {
 		t.Fatalf("objects = %v, want %v", store.objects, want)
 	}

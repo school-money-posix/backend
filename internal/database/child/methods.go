@@ -8,7 +8,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// parentJoin limits a query on children to those linked to a Parent.
 const parentJoin = "JOIN child_parents ON child_parents.child_id = children.id"
 
 func (r *childRepository) Create(ctx context.Context, parentID int64, c model.Child) (*model.Child, error) {
