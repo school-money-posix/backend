@@ -22,6 +22,9 @@ type ChildRepository interface {
 	// Delete removes the Child with its Parent links and returns its avatar id, or
 	// gorm.ErrRecordNotFound when it is gone.
 	Delete(ctx context.Context, id int64) (*string, error)
+	// AddParent links userID to the Child as another Parent. It returns gorm.ErrDuplicatedKey when
+	// the User already is a Parent and gorm.ErrForeignKeyViolated when the Child is gone.
+	AddParent(ctx context.Context, id, userID int64) error
 }
 
 type childRepository struct {

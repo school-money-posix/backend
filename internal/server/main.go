@@ -54,7 +54,7 @@ func Run(cfg *config.Config) error {
 	authHandler := auth.NewHandler(userRepo, store, refreshTokenRepo, jwtManager, cfg.Auth)
 	usersHandler := users.NewHandler(userRepo, store)
 	childRepo := child.NewChildRepository(db)
-	childrenHandler := children.NewHandler(childRepo, store)
+	childrenHandler := children.NewHandler(childRepo, userRepo, store)
 
 	r := gin.Default()
 

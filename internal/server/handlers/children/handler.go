@@ -25,16 +25,22 @@ type childStore interface {
 	GetForParent(ctx context.Context, id, parentID int64) (*model.Child, error)
 	SetDetails(ctx context.Context, id int64, details model.Child) error
 	Delete(ctx context.Context, id int64) (*string, error)
+	AddParent(ctx context.Context, id, userID int64) error
+}
+
+type userStore interface {
+	GetByEmail(ctx context.Context, email string) (*model.User, error)
 }
 
 type Handler struct {
 	children childStore
+	users    userStore
 	store    storage.Storage
 	avatars  avatar.Uploads
 }
 
-func NewHandler(children childStore, store storage.Storage) *Handler {
-	return &Handler{children: children, store: store, avatars: avatar.Uploads{Store: store}}
+func NewHandler(children childStore, users userStore, store storage.Storage) *Handler {
+	return &Handler{children: children, users: users, store: store, avatars: avatar.Uploads{Store: store}}
 }
 
 func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
@@ -44,6 +50,7 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g.GET("/:id", h.Get)
 	g.PUT("/:id", h.Update)
 	g.DELETE("/:id", h.Delete)
+	g.POST("/:id/parents", h.AddParent)
 }
 
 // @Tags children
@@ -175,6 +182,51 @@ func (h *Handler) Delete(ctx *gin.Context) {
 	}
 
 	h.avatars.DeleteFile(ctx.Request.Context(), avatarID)
+	ctx.Status(http.StatusNoContent)
+}
+
+// @Tags children
+// @Param id path int true "child id"
+// @Param body body AddParentRequest true "e-mail of a registered user"
+// @Success 204
+// @Failure 400,401,404,409,500 {object} handlers.ErrorResponse
+// @Router /children/{id}/parents [post]
+func (h *Handler) AddParent(ctx *gin.Context) {
+	c, ok := h.childOfCurrentUser(ctx)
+	if !ok {
+		return
+	}
+
+	var req AddParentRequest
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		handlers.Error(ctx, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	u, err := h.users.GetByEmail(ctx.Request.Context(), req.Email)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		handlers.Error(ctx, http.StatusNotFound, "user not found")
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "get user by email", err)
+		return
+	}
+
+	err = h.children.AddParent(ctx.Request.Context(), c.ID, u.ID)
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		handlers.Error(ctx, http.StatusConflict, "user is already a parent of this child")
+		return
+	}
+	if errors.Is(err, gorm.ErrForeignKeyViolated) {
+		childNotFound(ctx)
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "add parent", err)
+		return
+	}
+
 	ctx.Status(http.StatusNoContent)
 }
 

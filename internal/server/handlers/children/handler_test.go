@@ -27,6 +27,7 @@ const (
 var (
 	anna  = model.User{ID: 1, FirstName: "Anna", LastName: "Nowak", Email: "anna@example.com"}
 	piotr = model.User{ID: 2, FirstName: "Piotr", LastName: "Nowak", Email: "piotr@example.com"}
+	marek = model.User{ID: 3, FirstName: "Marek", LastName: "Wójcik", Email: "marek@example.com"}
 )
 
 // fakeChildren keeps Children and their Parent links in memory, the way the repository does.
@@ -38,7 +39,7 @@ type fakeChildren struct {
 
 func newChildren() *fakeChildren {
 	return &fakeChildren{
-		users:    map[int64]model.User{anna.ID: anna, piotr.ID: piotr},
+		users:    map[int64]model.User{anna.ID: anna, piotr.ID: piotr, marek.ID: marek},
 		children: map[int64]*model.Child{},
 	}
 }
@@ -94,6 +95,28 @@ func (f *fakeChildren) Delete(_ context.Context, id int64) (*string, error) {
 	return c.AvatarID, nil
 }
 
+// GetByEmail makes fakeChildren the Users store too, so both share one set of Users.
+func (f *fakeChildren) GetByEmail(_ context.Context, email string) (*model.User, error) {
+	for _, u := range f.users {
+		if u.Email == util.NormalizeEmail(email) {
+			return &u, nil
+		}
+	}
+	return nil, gorm.ErrRecordNotFound
+}
+
+func (f *fakeChildren) AddParent(_ context.Context, id, userID int64) error {
+	c, ok := f.children[id]
+	if !ok {
+		return gorm.ErrForeignKeyViolated
+	}
+	if isParent(c, userID) {
+		return gorm.ErrDuplicatedKey
+	}
+	c.Parents = append(c.Parents, f.users[userID])
+	return nil
+}
+
 func (f *fakeChildren) GetForParent(_ context.Context, id, parentID int64) (*model.Child, error) {
 	c, ok := f.children[id]
 	if !ok || !isParent(c, parentID) {
@@ -132,7 +155,7 @@ func serveWith(t *testing.T, children *fakeChildren, store *fakeStore, method, p
 	jwt := util.NewJWTManager([]byte("test-secret-of-at-least-32-bytes-long"), time.Minute)
 
 	r := gin.New()
-	NewHandler(children, store).RegisterRoutes(r.Group("/", middleware.Auth(jwt)))
+	NewHandler(children, children, store).RegisterRoutes(r.Group("/", middleware.Auth(jwt)))
 
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -402,6 +425,67 @@ func TestDeleteChildRejected(t *testing.T) {
 
 			if _, ok := children.children[1]; !ok {
 				t.Fatal("child was deleted")
+			}
+		})
+	}
+}
+
+func TestAddParent(t *testing.T) {
+	children := newChildren()
+	children.add(model.Child{FirstName: "Ola", LastName: "Nowak", BirthDate: time.Date(2017, 3, 9, 0, 0, 0, 0, time.UTC)}, anna)
+
+	rec := serve(t, children, http.MethodPost, childrenPath+"/1/parents", `{"email":"Piotr@Example.com"}`, anna.ID)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204 (body %q)", rec.Code, rec.Body.String())
+	}
+
+	// The new Parent sees the Child at once, and both are listed as Parents.
+	list := decode[[]map[string]any](t, serve(t, children, http.MethodGet, childrenPath, "", piotr.ID), http.StatusOK)
+	if len(list) != 1 || list[0]["id"] != 1.0 {
+		t.Fatalf("new parent's children = %v, want child 1", list)
+	}
+	got := decode[map[string]any](t, serve(t, children, http.MethodGet, childrenPath+"/1", "", piotr.ID), http.StatusOK)
+	assertJSON(t, got["parents"], []any{
+		map[string]any{"id": 1.0, "firstName": "Anna", "lastName": "Nowak", "avatarUrl": nil},
+		map[string]any{"id": 2.0, "firstName": "Piotr", "lastName": "Nowak", "avatarUrl": nil},
+	})
+}
+
+func TestAddParentRejected(t *testing.T) {
+	tests := map[string]struct {
+		path   string
+		body   string
+		userID int64
+		status int
+		error  string
+	}{
+		"unknown email":          {childrenPath + "/1/parents", `{"email":"nobody@example.com"}`, anna.ID, http.StatusNotFound, "user not found"},
+		"already a parent":       {childrenPath + "/1/parents", `{"email":"marek@example.com"}`, anna.ID, http.StatusConflict, "user is already a parent of this child"},
+		"yourself":               {childrenPath + "/1/parents", `{"email":"anna@example.com"}`, anna.ID, http.StatusConflict, "user is already a parent of this child"},
+		"malformed email":        {childrenPath + "/1/parents", `{"email":"piotr"}`, anna.ID, http.StatusBadRequest, ""},
+		"missing email":          {childrenPath + "/1/parents", `{}`, anna.ID, http.StatusBadRequest, ""},
+		"not a parent":           {childrenPath + "/2/parents", `{"email":"anna@example.com"}`, anna.ID, http.StatusNotFound, "child not found"},
+		"not a parent, bad body": {childrenPath + "/2/parents", `{}`, anna.ID, http.StatusNotFound, "child not found"},
+		"missing child":          {childrenPath + "/99/parents", `{"email":"piotr@example.com"}`, anna.ID, http.StatusNotFound, "child not found"},
+		"unauthorized":           {childrenPath + "/1/parents", `{"email":"piotr@example.com"}`, 0, http.StatusUnauthorized, ""},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			children := newChildren()
+			children.add(model.Child{FirstName: "Ola", LastName: "Nowak", BirthDate: time.Date(2017, 3, 9, 0, 0, 0, 0, time.UTC)}, anna, marek)
+			children.add(model.Child{FirstName: "Jan", LastName: "Kowalski", BirthDate: time.Date(2016, 1, 2, 0, 0, 0, 0, time.UTC)}, piotr)
+
+			got := decode[map[string]any](t, serve(t, children, http.MethodPost, tt.path, tt.body, tt.userID), tt.status)
+
+			if tt.error != "" && got["error"] != tt.error {
+				t.Fatalf("error = %q, want %q", got["error"], tt.error)
+			}
+			if n := len(children.children[1].Parents); n != 2 {
+				t.Fatalf("child 1 has %d parents, want 2", n)
+			}
+			if n := len(children.children[2].Parents); n != 1 {
+				t.Fatalf("child 2 has %d parents, want 1", n)
 			}
 		})
 	}

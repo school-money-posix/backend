@@ -36,6 +36,10 @@ func (r ChildRequest) toChild(now time.Time) (model.Child, error) {
 	return c, nil
 }
 
+type AddParentRequest struct {
+	Email string `json:"email" binding:"required,email"`
+}
+
 type ParentResponse struct {
 	ID        int64   `json:"id"`
 	FirstName string  `json:"firstName"`

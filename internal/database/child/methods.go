@@ -16,8 +16,7 @@ func (r *childRepository) Create(ctx context.Context, parentID int64, c model.Ch
 		if err := tx.Omit("Parents").Create(&c).Error; err != nil {
 			return err
 		}
-		link := map[string]any{"child_id": c.ID, "user_id": parentID}
-		if err := tx.Table("child_parents").Create(link).Error; err != nil {
+		if err := addParent(tx, c.ID, parentID); err != nil {
 			return err
 		}
 		return tx.Model(&c).Association("Parents").Find(&c.Parents)
@@ -76,4 +75,12 @@ func (r *childRepository) Delete(ctx context.Context, id int64) (*string, error)
 		return nil, gorm.ErrRecordNotFound
 	}
 	return deleted.AvatarID, nil
+}
+
+func (r *childRepository) AddParent(ctx context.Context, id, userID int64) error {
+	return addParent(r.db.WithContext(ctx), id, userID)
+}
+
+func addParent(db *gorm.DB, id, userID int64) error {
+	return db.Table("child_parents").Create(map[string]any{"child_id": id, "user_id": userID}).Error
 }
