@@ -10,8 +10,10 @@ import (
 	"school-money-posix/backend/internal/cache/token"
 	"school-money-posix/backend/internal/config"
 	"school-money-posix/backend/internal/database"
+	"school-money-posix/backend/internal/database/child"
 	"school-money-posix/backend/internal/database/user"
 	"school-money-posix/backend/internal/server/handlers/auth"
+	"school-money-posix/backend/internal/server/handlers/children"
 	"school-money-posix/backend/internal/server/handlers/users"
 	"school-money-posix/backend/internal/server/middleware"
 	"school-money-posix/backend/internal/storage/seaweedfs"
@@ -51,6 +53,8 @@ func Run(cfg *config.Config) error {
 	jwtManager := util.NewJWTManager([]byte(cfg.Auth.AccessTokenSecret), cfg.Auth.AccessTokenTTL)
 	authHandler := auth.NewHandler(userRepo, store, refreshTokenRepo, jwtManager, cfg.Auth)
 	usersHandler := users.NewHandler(userRepo, store)
+	childRepo := child.NewChildRepository(db)
+	childrenHandler := children.NewHandler(childRepo, userRepo, store)
 
 	r := gin.Default()
 
@@ -67,6 +71,7 @@ func Run(cfg *config.Config) error {
 
 	protected := r.Group("/", middleware.Auth(jwtManager))
 	usersHandler.RegisterRoutes(protected)
+	childrenHandler.RegisterRoutes(protected)
 
 	addr := cfg.Server.Addr()
 	slog.Info("starting server", "addr", addr)
