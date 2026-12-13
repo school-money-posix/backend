@@ -28,12 +28,11 @@ type userStore interface {
 
 type Handler struct {
 	users   userStore
-	store   storage.Storage
 	avatars avatar.Uploads
 }
 
 func NewHandler(users userStore, store storage.Storage) *Handler {
-	return &Handler{users: users, store: store, avatars: avatar.Uploads{Store: store}}
+	return &Handler{users: users, avatars: avatar.Uploads{Store: store, NotFound: "user not found"}}
 }
 
 func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
@@ -75,7 +74,7 @@ func (h *Handler) Me(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, NewUserResponse(u, h.store))
+	ctx.JSON(http.StatusOK, NewUserResponse(u, h.avatars.Store))
 }
 
 // @Tags users

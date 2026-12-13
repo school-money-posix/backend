@@ -15,6 +15,7 @@ import (
 	"school-money-posix/backend/internal/util"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 const UploadURLTTL = 5 * time.Minute
@@ -24,6 +25,9 @@ type SwapFunc func(ctx context.Context, avatarID *string) (*string, error)
 
 type Uploads struct {
 	Store storage.Storage
+	// NotFound is the 404 message for when SwapFunc returns gorm.ErrRecordNotFound, that is when
+	// the avatar's owner is gone, e.g. "user not found".
+	NotFound string
 }
 
 // URL returns the public URL of an avatar, or nil when there is none.
@@ -69,7 +73,7 @@ func (u Uploads) ConfirmUpload(ctx *gin.Context, stagingKey string, swap SwapFun
 	oldAvatarID, err := swap(ctx.Request.Context(), &avatarID)
 	if err != nil {
 		u.deleteObject(ctx.Request.Context(), storage.AvatarsBucket, avatarID)
-		handlers.InternalError(ctx, "set avatar id", err)
+		u.swapFailed(ctx, "set avatar id", err)
 		return
 	}
 
@@ -83,7 +87,7 @@ func (u Uploads) ConfirmUpload(ctx *gin.Context, stagingKey string, swap SwapFun
 func (u Uploads) Delete(ctx *gin.Context, swap SwapFunc) {
 	oldAvatarID, err := swap(ctx.Request.Context(), nil)
 	if err != nil {
-		handlers.InternalError(ctx, "clear avatar id", err)
+		u.swapFailed(ctx, "clear avatar id", err)
 		return
 	}
 
@@ -98,6 +102,14 @@ func (u Uploads) DeleteFile(ctx context.Context, avatarID *string) {
 	if avatarID != nil {
 		u.deleteObject(ctx, storage.AvatarsBucket, *avatarID)
 	}
+}
+
+func (u Uploads) swapFailed(ctx *gin.Context, msg string, err error) {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		handlers.Error(ctx, http.StatusNotFound, u.NotFound)
+		return
+	}
+	handlers.InternalError(ctx, msg, err)
 }
 
 func (u Uploads) deleteObject(ctx context.Context, bucket, key string) {

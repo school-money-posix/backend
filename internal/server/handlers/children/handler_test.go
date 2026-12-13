@@ -34,9 +34,11 @@ var (
 
 // fakeChildren keeps Children and their Parent links in memory, the way the repository does.
 type fakeChildren struct {
-	users    map[int64]model.User
-	children map[int64]*model.Child
-	nextID   int64
+	// avatarGone makes SetAvatarID act as if the Child was deleted after the Parent check.
+	avatarGone bool
+	users      map[int64]model.User
+	children   map[int64]*model.Child
+	nextID     int64
 }
 
 func newChildren() *fakeChildren {
@@ -121,7 +123,7 @@ func (f *fakeChildren) AddParent(_ context.Context, childID, userID int64) error
 
 func (f *fakeChildren) SetAvatarID(_ context.Context, id int64, avatarID *string) (*string, error) {
 	c, ok := f.children[id]
-	if !ok {
+	if !ok || f.avatarGone {
 		return nil, gorm.ErrRecordNotFound
 	}
 	old := c.AvatarID
@@ -679,5 +681,31 @@ func assertJSON(t *testing.T, got, want any) {
 	w, _ := json.Marshal(want)
 	if string(g) != string(w) {
 		t.Fatalf("body = %s\nwant   %s", g, w)
+	}
+}
+
+func TestChildAvatarChildGone(t *testing.T) {
+	tests := map[string]struct {
+		method, path string
+		want         map[string]bool
+	}{
+		"confirm": {http.MethodPost, childrenPath + "/1/avatar/uploaded", map[string]bool{annaStaged: true, "avatars/old": true}},
+		"delete":  {http.MethodDelete, childrenPath + "/1/avatar", map[string]bool{annaStaged: true, "avatars/old": true}},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			children := avatarFixture()
+			children.avatarGone = true
+			store := &fakeStore{objects: map[string]bool{annaStaged: true, "avatars/old": true}}
+			got := decode[map[string]any](t, serveWith(t, children, store, tt.method, tt.path, "", anna.ID), http.StatusNotFound)
+
+			if got["error"] != "child not found" {
+				t.Fatalf("error = %q, want %q", got["error"], "child not found")
+			}
+			if !maps.Equal(store.objects, tt.want) {
+				t.Fatalf("objects = %v, want %v", store.objects, tt.want)
+			}
+		})
 	}
 }

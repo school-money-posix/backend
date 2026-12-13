@@ -325,3 +325,24 @@ func TestDeleteAvatarUnauthorized(t *testing.T) {
 		t.Fatalf("objects = %v, want %v", store.objects, want)
 	}
 }
+
+func TestAvatarOfDeletedUser(t *testing.T) {
+	tests := map[string]struct{ method, path string }{
+		"confirm": {http.MethodPost, uploadedPath},
+		"delete":  {http.MethodDelete, avatarPath},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			store := &fakeStore{objects: map[string]bool{"uploads/avatars/99": true}}
+			got := decode[handlers.ErrorResponse](t, serve(t, newUsers(nil), store, tt.method, tt.path, "", 99), http.StatusNotFound)
+
+			if want := "user not found"; got.Error != want {
+				t.Fatalf("error = %q, want %q", got.Error, want)
+			}
+			if want := map[string]bool{"uploads/avatars/99": true}; !maps.Equal(store.objects, want) {
+				t.Fatalf("objects = %v, want %v", store.objects, want)
+			}
+		})
+	}
+}

@@ -36,12 +36,11 @@ type userStore interface {
 type Handler struct {
 	children childStore
 	users    userStore
-	store    storage.Storage
 	avatars  avatar.Uploads
 }
 
 func NewHandler(children childStore, users userStore, store storage.Storage) *Handler {
-	return &Handler{children: children, users: users, store: store, avatars: avatar.Uploads{Store: store}}
+	return &Handler{children: children, users: users, avatars: avatar.Uploads{Store: store, NotFound: childNotFoundMessage}}
 }
 
 func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
@@ -86,7 +85,7 @@ func (h *Handler) Create(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusCreated, NewChildResponse(created, h.store))
+	ctx.JSON(http.StatusCreated, NewChildResponse(created, h.avatars.Store))
 }
 
 // @Tags children
@@ -108,7 +107,7 @@ func (h *Handler) List(ctx *gin.Context) {
 
 	resp := make([]ChildResponse, 0, len(list))
 	for i := range list {
-		resp = append(resp, NewChildResponse(&list[i], h.store))
+		resp = append(resp, NewChildResponse(&list[i], h.avatars.Store))
 	}
 	ctx.JSON(http.StatusOK, resp)
 }
@@ -119,12 +118,12 @@ func (h *Handler) List(ctx *gin.Context) {
 // @Failure 401,404,500 {object} handlers.ErrorResponse
 // @Router /children/{id} [get]
 func (h *Handler) Get(ctx *gin.Context) {
-	c, ok := h.childOfCurrentUser(ctx)
+	c, _, ok := h.childOfCurrentUser(ctx)
 	if !ok {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, NewChildResponse(c, h.store))
+	ctx.JSON(http.StatusOK, NewChildResponse(c, h.avatars.Store))
 }
 
 // @Tags children
@@ -134,7 +133,7 @@ func (h *Handler) Get(ctx *gin.Context) {
 // @Failure 400,401,404,500 {object} handlers.ErrorResponse
 // @Router /children/{id} [put]
 func (h *Handler) Update(ctx *gin.Context) {
-	c, ok := h.childOfCurrentUser(ctx)
+	c, _, ok := h.childOfCurrentUser(ctx)
 	if !ok {
 		return
 	}
@@ -161,7 +160,7 @@ func (h *Handler) Update(ctx *gin.Context) {
 	}
 	c.FirstName, c.LastName, c.BirthDate = changed.FirstName, changed.LastName, changed.BirthDate
 
-	ctx.JSON(http.StatusOK, NewChildResponse(c, h.store))
+	ctx.JSON(http.StatusOK, NewChildResponse(c, h.avatars.Store))
 }
 
 // @Tags children
@@ -170,7 +169,7 @@ func (h *Handler) Update(ctx *gin.Context) {
 // @Failure 401,404,500 {object} handlers.ErrorResponse
 // @Router /children/{id} [delete]
 func (h *Handler) Delete(ctx *gin.Context) {
-	c, ok := h.childOfCurrentUser(ctx)
+	c, _, ok := h.childOfCurrentUser(ctx)
 	if !ok {
 		return
 	}
@@ -196,7 +195,7 @@ func (h *Handler) Delete(ctx *gin.Context) {
 // @Failure 400,401,404,409,500 {object} handlers.ErrorResponse
 // @Router /children/{id}/parents [post]
 func (h *Handler) AddParent(ctx *gin.Context) {
-	c, ok := h.childOfCurrentUser(ctx)
+	c, _, ok := h.childOfCurrentUser(ctx)
 	if !ok {
 		return
 	}
@@ -241,12 +240,11 @@ func (h *Handler) AddParent(ctx *gin.Context) {
 // @Failure 400,401,404,500 {object} handlers.ErrorResponse
 // @Router /children/{id}/avatar/upload-url [post]
 func (h *Handler) RequestAvatarUpload(ctx *gin.Context) {
-	c, ok := h.childOfCurrentUser(ctx)
+	c, userID, ok := h.childOfCurrentUser(ctx)
 	if !ok {
 		return
 	}
 
-	userID, _ := middleware.UserID(ctx)
 	h.avatars.RequestUpload(ctx, avatarUploadKey(c.ID, userID))
 }
 
@@ -256,12 +254,11 @@ func (h *Handler) RequestAvatarUpload(ctx *gin.Context) {
 // @Failure 401,404,409,500 {object} handlers.ErrorResponse
 // @Router /children/{id}/avatar/uploaded [post]
 func (h *Handler) ConfirmAvatarUpload(ctx *gin.Context) {
-	c, ok := h.childOfCurrentUser(ctx)
+	c, userID, ok := h.childOfCurrentUser(ctx)
 	if !ok {
 		return
 	}
 
-	userID, _ := middleware.UserID(ctx)
 	h.avatars.ConfirmUpload(ctx, avatarUploadKey(c.ID, userID), h.swapAvatar(c.ID))
 }
 
@@ -271,7 +268,7 @@ func (h *Handler) ConfirmAvatarUpload(ctx *gin.Context) {
 // @Failure 401,404,500 {object} handlers.ErrorResponse
 // @Router /children/{id}/avatar [delete]
 func (h *Handler) DeleteAvatar(ctx *gin.Context) {
-	c, ok := h.childOfCurrentUser(ctx)
+	c, _, ok := h.childOfCurrentUser(ctx)
 	if !ok {
 		return
 	}
@@ -292,34 +289,36 @@ func avatarUploadKey(childID, parentID int64) string {
 	return "child-avatars/" + strconv.FormatInt(childID, 10) + "/" + strconv.FormatInt(parentID, 10)
 }
 
-// childOfCurrentUser loads the Child from the :id path parameter. It answers 404 when the
-// current user is not its Parent, so Child ids cannot be probed, and returns false after
-// writing any error response.
-func (h *Handler) childOfCurrentUser(ctx *gin.Context) (*model.Child, bool) {
+// childOfCurrentUser loads the Child from the :id path parameter and returns it with the current
+// user's id. It answers 404 when the current user is not its Parent, so Child ids cannot be
+// probed, and returns false after writing any error response.
+func (h *Handler) childOfCurrentUser(ctx *gin.Context) (*model.Child, int64, bool) {
 	userID, ok := middleware.UserID(ctx)
 	if !ok {
 		handlers.Error(ctx, http.StatusUnauthorized, "unauthorized")
-		return nil, false
+		return nil, 0, false
 	}
 
 	id, err := strconv.ParseInt(ctx.Param("id"), 10, 64)
 	if err != nil {
 		childNotFound(ctx)
-		return nil, false
+		return nil, 0, false
 	}
 
 	c, err := h.children.GetForParent(ctx.Request.Context(), id, userID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		childNotFound(ctx)
-		return nil, false
+		return nil, 0, false
 	}
 	if err != nil {
 		handlers.InternalError(ctx, "get child", err)
-		return nil, false
+		return nil, 0, false
 	}
-	return c, true
+	return c, userID, true
 }
 
+const childNotFoundMessage = "child not found"
+
 func childNotFound(ctx *gin.Context) {
-	handlers.Error(ctx, http.StatusNotFound, "child not found")
+	handlers.Error(ctx, http.StatusNotFound, childNotFoundMessage)
 }
