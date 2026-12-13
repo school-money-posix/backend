@@ -16,8 +16,9 @@ type ChildRepository interface {
 	// GetForParent returns the Child with its Parents, or gorm.ErrRecordNotFound when it does
 	// not exist or parentID is not one of its Parents.
 	GetForParent(ctx context.Context, id, parentID int64) (*model.Child, error)
-	// Update saves the names and birth date of the Child, or returns gorm.ErrRecordNotFound when it is gone.
-	Update(ctx context.Context, c *model.Child) error
+	// SetDetails saves the names and birth date from details, or returns gorm.ErrRecordNotFound
+	// when the Child is gone.
+	SetDetails(ctx context.Context, id int64, details model.Child) error
 	// Delete removes the Child with its Parent links and returns its avatar id, or
 	// gorm.ErrRecordNotFound when it is gone.
 	Delete(ctx context.Context, id int64) (*string, error)

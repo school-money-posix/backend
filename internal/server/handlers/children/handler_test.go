@@ -76,8 +76,8 @@ func (f *fakeChildren) ListByParent(_ context.Context, parentID int64) ([]model.
 	return out, nil
 }
 
-func (f *fakeChildren) Update(_ context.Context, c *model.Child) error {
-	stored, ok := f.children[c.ID]
+func (f *fakeChildren) SetDetails(_ context.Context, id int64, c model.Child) error {
+	stored, ok := f.children[id]
 	if !ok {
 		return gorm.ErrRecordNotFound
 	}
@@ -327,12 +327,14 @@ func TestUpdateChildRejected(t *testing.T) {
 		userID int64
 		status int
 	}{
-		"blank last name":      {childrenPath + "/1", `{"firstName":"Ola","lastName":" ","birthDate":"2017-03-09"}`, anna.ID, http.StatusBadRequest},
-		"missing birth date":   {childrenPath + "/1", `{"firstName":"Ola","lastName":"Nowak"}`, anna.ID, http.StatusBadRequest},
-		"birth date in future": {childrenPath + "/1", `{"firstName":"Ola","lastName":"Nowak","birthDate":"2999-01-01"}`, anna.ID, http.StatusBadRequest},
-		"not a parent":         {childrenPath + "/2", valid, anna.ID, http.StatusNotFound},
-		"missing child":        {childrenPath + "/99", valid, anna.ID, http.StatusNotFound},
-		"unauthorized":         {childrenPath + "/1", valid, 0, http.StatusUnauthorized},
+		"blank last name":        {childrenPath + "/1", `{"firstName":"Ola","lastName":" ","birthDate":"2017-03-09"}`, anna.ID, http.StatusBadRequest},
+		"missing birth date":     {childrenPath + "/1", `{"firstName":"Ola","lastName":"Nowak"}`, anna.ID, http.StatusBadRequest},
+		"birth date in future":   {childrenPath + "/1", `{"firstName":"Ola","lastName":"Nowak","birthDate":"2999-01-01"}`, anna.ID, http.StatusBadRequest},
+		"not a parent":           {childrenPath + "/2", valid, anna.ID, http.StatusNotFound},
+		"not a parent, bad body": {childrenPath + "/2", `{"firstName":""}`, anna.ID, http.StatusNotFound},
+		"invalid json":           {childrenPath + "/1", `not json`, anna.ID, http.StatusBadRequest},
+		"missing child":          {childrenPath + "/99", valid, anna.ID, http.StatusNotFound},
+		"unauthorized":           {childrenPath + "/1", valid, 0, http.StatusUnauthorized},
 	}
 
 	for name, tt := range tests {

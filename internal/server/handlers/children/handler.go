@@ -23,7 +23,7 @@ type childStore interface {
 	Create(ctx context.Context, parentID int64, c model.Child) (*model.Child, error)
 	ListByParent(ctx context.Context, parentID int64) ([]model.Child, error)
 	GetForParent(ctx context.Context, id, parentID int64) (*model.Child, error)
-	Update(ctx context.Context, c *model.Child) error
+	SetDetails(ctx context.Context, id int64, details model.Child) error
 	Delete(ctx context.Context, id int64) (*string, error)
 }
 
@@ -139,16 +139,16 @@ func (h *Handler) Update(ctx *gin.Context) {
 		return
 	}
 
-	c.FirstName, c.LastName, c.BirthDate = changed.FirstName, changed.LastName, changed.BirthDate
-	err = h.children.Update(ctx.Request.Context(), c)
+	err = h.children.SetDetails(ctx.Request.Context(), c.ID, changed)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		handlers.Error(ctx, http.StatusNotFound, "child not found")
+		childNotFound(ctx)
 		return
 	}
 	if err != nil {
 		handlers.InternalError(ctx, "update child", err)
 		return
 	}
+	c.FirstName, c.LastName, c.BirthDate = changed.FirstName, changed.LastName, changed.BirthDate
 
 	ctx.JSON(http.StatusOK, NewChildResponse(c, h.store))
 }
@@ -166,7 +166,7 @@ func (h *Handler) Delete(ctx *gin.Context) {
 
 	avatarID, err := h.children.Delete(ctx.Request.Context(), c.ID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		handlers.Error(ctx, http.StatusNotFound, "child not found")
+		childNotFound(ctx)
 		return
 	}
 	if err != nil {
@@ -190,13 +190,13 @@ func (h *Handler) childOfCurrentUser(ctx *gin.Context) (*model.Child, bool) {
 
 	id, err := strconv.ParseInt(ctx.Param("id"), 10, 64)
 	if err != nil {
-		handlers.Error(ctx, http.StatusNotFound, "child not found")
+		childNotFound(ctx)
 		return nil, false
 	}
 
 	c, err := h.children.GetForParent(ctx.Request.Context(), id, userID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		handlers.Error(ctx, http.StatusNotFound, "child not found")
+		childNotFound(ctx)
 		return nil, false
 	}
 	if err != nil {
@@ -204,4 +204,8 @@ func (h *Handler) childOfCurrentUser(ctx *gin.Context) (*model.Child, bool) {
 		return nil, false
 	}
 	return c, true
+}
+
+func childNotFound(ctx *gin.Context) {
+	handlers.Error(ctx, http.StatusNotFound, "child not found")
 }

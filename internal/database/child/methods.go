@@ -51,11 +51,11 @@ func (r *childRepository) GetForParent(ctx context.Context, id, parentID int64) 
 	return &c, nil
 }
 
-func (r *childRepository) Update(ctx context.Context, c *model.Child) error {
-	res := r.db.WithContext(ctx).Model(&model.Child{ID: c.ID}).Updates(map[string]any{
-		"first_name": c.FirstName,
-		"last_name":  c.LastName,
-		"birth_date": c.BirthDate,
+func (r *childRepository) SetDetails(ctx context.Context, id int64, details model.Child) error {
+	res := r.db.WithContext(ctx).Model(&model.Child{ID: id}).Updates(map[string]any{
+		"first_name": details.FirstName,
+		"last_name":  details.LastName,
+		"birth_date": details.BirthDate,
 	})
 	if res.Error != nil {
 		return res.Error
