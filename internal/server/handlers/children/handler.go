@@ -26,6 +26,7 @@ type childStore interface {
 	SetDetails(ctx context.Context, id int64, details model.Child) error
 	Delete(ctx context.Context, id int64) (*string, error)
 	AddParent(ctx context.Context, childID, userID int64) error
+	SetAvatarID(ctx context.Context, id int64, avatarID *string) (*string, error)
 }
 
 type userStore interface {
@@ -51,6 +52,9 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g.PUT("/:id", h.Update)
 	g.DELETE("/:id", h.Delete)
 	g.POST("/:id/parents", h.AddParent)
+	g.POST("/:id/avatar/upload-url", h.RequestAvatarUpload)
+	g.POST("/:id/avatar/uploaded", h.ConfirmAvatarUpload)
+	g.DELETE("/:id/avatar", h.DeleteAvatar)
 }
 
 // @Tags children
@@ -228,6 +232,61 @@ func (h *Handler) AddParent(ctx *gin.Context) {
 	}
 
 	ctx.Status(http.StatusNoContent)
+}
+
+// @Tags children
+// @Param id path int true "child id"
+// @Param body body avatar.UploadRequest true "avatar content type and size in bytes (max 1 MiB)"
+// @Success 200 {object} avatar.UploadResponse
+// @Failure 400,401,404,500 {object} handlers.ErrorResponse
+// @Router /children/{id}/avatar/upload-url [post]
+func (h *Handler) RequestAvatarUpload(ctx *gin.Context) {
+	c, ok := h.childOfCurrentUser(ctx)
+	if !ok {
+		return
+	}
+
+	h.avatars.RequestUpload(ctx, avatarUploadKey(c.ID))
+}
+
+// @Tags children
+// @Param id path int true "child id"
+// @Success 204
+// @Failure 401,404,409,500 {object} handlers.ErrorResponse
+// @Router /children/{id}/avatar/uploaded [post]
+func (h *Handler) ConfirmAvatarUpload(ctx *gin.Context) {
+	c, ok := h.childOfCurrentUser(ctx)
+	if !ok {
+		return
+	}
+
+	h.avatars.ConfirmUpload(ctx, avatarUploadKey(c.ID), h.swapAvatar(c.ID))
+}
+
+// @Tags children
+// @Param id path int true "child id"
+// @Success 204
+// @Failure 401,404,500 {object} handlers.ErrorResponse
+// @Router /children/{id}/avatar [delete]
+func (h *Handler) DeleteAvatar(ctx *gin.Context) {
+	c, ok := h.childOfCurrentUser(ctx)
+	if !ok {
+		return
+	}
+
+	h.avatars.Delete(ctx, h.swapAvatar(c.ID))
+}
+
+func (h *Handler) swapAvatar(childID int64) avatar.SwapFunc {
+	return func(ctx context.Context, avatarID *string) (*string, error) {
+		return h.children.SetAvatarID(ctx, childID, avatarID)
+	}
+}
+
+// avatarUploadKey is where a Child's avatar waits in the uploads bucket until it is confirmed.
+// The "children/" prefix keeps it apart from User avatars, staged under "avatars/".
+func avatarUploadKey(childID int64) string {
+	return "children/" + strconv.FormatInt(childID, 10)
 }
 
 // childOfCurrentUser loads the Child from the :id path parameter. It answers 404 when the

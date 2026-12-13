@@ -25,6 +25,9 @@ type ChildRepository interface {
 	// AddParent links userID to the Child as another Parent. It returns gorm.ErrDuplicatedKey when
 	// the User already is a Parent and gorm.ErrForeignKeyViolated when the Child or the User is gone.
 	AddParent(ctx context.Context, childID, userID int64) error
+	// SetAvatarID stores the avatar id (nil clears it) and returns the previous one, or
+	// gorm.ErrRecordNotFound when the Child is gone.
+	SetAvatarID(ctx context.Context, id int64, avatarID *string) (*string, error)
 }
 
 type childRepository struct {

@@ -84,3 +84,15 @@ func (r *childRepository) AddParent(ctx context.Context, childID, userID int64) 
 func addParent(db *gorm.DB, childID, userID int64) error {
 	return db.Table("child_parents").Create(map[string]any{"child_id": childID, "user_id": userID}).Error
 }
+
+func (r *childRepository) SetAvatarID(ctx context.Context, id int64, avatarID *string) (*string, error) {
+	var old model.Child
+	err := r.db.WithContext(ctx).Raw("UPDATE children SET avatar_id = ? WHERE id = ? RETURNING old.id, old.avatar_id", avatarID, id).Scan(&old).Error
+	if err != nil {
+		return nil, err
+	}
+	if old.ID == 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return old.AvatarID, nil
+}

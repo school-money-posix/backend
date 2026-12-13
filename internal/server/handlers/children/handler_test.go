@@ -14,6 +14,7 @@ import (
 	"school-money-posix/backend/internal/model"
 	"school-money-posix/backend/internal/server/cookies"
 	"school-money-posix/backend/internal/server/middleware"
+	"school-money-posix/backend/internal/storage"
 	"school-money-posix/backend/internal/util"
 
 	"github.com/gin-gonic/gin"
@@ -118,6 +119,16 @@ func (f *fakeChildren) AddParent(_ context.Context, childID, userID int64) error
 	return nil
 }
 
+func (f *fakeChildren) SetAvatarID(_ context.Context, id int64, avatarID *string) (*string, error) {
+	c, ok := f.children[id]
+	if !ok {
+		return nil, gorm.ErrRecordNotFound
+	}
+	old := c.AvatarID
+	c.AvatarID = avatarID
+	return old, nil
+}
+
 func (f *fakeChildren) GetForParent(_ context.Context, id, parentID int64) (*model.Child, error) {
 	c, ok := f.children[id]
 	if !ok || !isParent(c, parentID) {
@@ -127,16 +138,24 @@ func (f *fakeChildren) GetForParent(_ context.Context, id, parentID int64) (*mod
 	return &cp, nil
 }
 
-// fakeStore keeps "bucket/key" of every stored object.
+// fakeStore keeps "bucket/key" of every stored object and the last presigned upload.
 type fakeStore struct {
-	objects map[string]bool
+	objects   map[string]bool
+	presigned string
 }
 
-func (f *fakeStore) PresignPut(context.Context, string, string, string, int64, time.Duration) (string, error) {
-	return "", nil
+func (f *fakeStore) PresignPut(_ context.Context, bucket, key, _ string, _ int64, _ time.Duration) (string, error) {
+	f.presigned = bucket + "/" + key
+	return testStorageURL + "upload/" + f.presigned, nil
 }
 
-func (f *fakeStore) Copy(context.Context, string, string, string, string) error { return nil }
+func (f *fakeStore) Copy(_ context.Context, srcBucket, srcKey, dstBucket, dstKey string) error {
+	if !f.objects[srcBucket+"/"+srcKey] {
+		return storage.ErrNotFound
+	}
+	f.objects[dstBucket+"/"+dstKey] = true
+	return nil
+}
 
 func (f *fakeStore) Delete(_ context.Context, bucket, key string) error {
 	delete(f.objects, bucket+"/"+key)
@@ -492,6 +511,158 @@ func TestAddParentRejected(t *testing.T) {
 			}
 			if n := len(children.children[2].Parents); n != 1 {
 				t.Fatalf("child 2 has %d parents, want 1", n)
+			}
+		})
+	}
+}
+
+const stagedChildAvatar = "uploads/children/1"
+
+// avatarFixture: Child 1 (Parents Anna and Piotr) with avatar "old", Child 2 (Parent Piotr only).
+func avatarFixture() *fakeChildren {
+	children := newChildren()
+	oldID := "old"
+	olaWithParents(children, &oldID)
+	children.add(model.Child{FirstName: "Jan", LastName: "Kowalski", BirthDate: time.Date(2016, 1, 2, 0, 0, 0, 0, time.UTC)}, piotr)
+	return children
+}
+
+func TestRequestChildAvatarUpload(t *testing.T) {
+	children, store := avatarFixture(), &fakeStore{}
+	body := `{"contentType":"image/png","size":1048576}`
+	got := decode[map[string]any](t, serveWith(t, children, store, http.MethodPost, childrenPath+"/1/avatar/upload-url", body, anna.ID), http.StatusOK)
+
+	if want := testStorageURL + "upload/" + stagedChildAvatar; got["uploadUrl"] != want {
+		t.Fatalf("uploadUrl = %q, want %q", got["uploadUrl"], want)
+	}
+	if got := *children.children[1].AvatarID; got != "old" {
+		t.Fatalf("avatar id = %q, want it unchanged until the upload is confirmed", got)
+	}
+}
+
+func TestRequestChildAvatarUploadRejected(t *testing.T) {
+	valid := `{"contentType":"image/jpeg","size":100}`
+	tests := map[string]struct {
+		path   string
+		body   string
+		userID int64
+		status int
+	}{
+		"unsupported type":       {childrenPath + "/1/avatar/upload-url", `{"contentType":"image/gif","size":100}`, anna.ID, http.StatusBadRequest},
+		"over 1 MiB":             {childrenPath + "/1/avatar/upload-url", `{"contentType":"image/png","size":1048577}`, anna.ID, http.StatusBadRequest},
+		"not a parent":           {childrenPath + "/2/avatar/upload-url", valid, anna.ID, http.StatusNotFound},
+		"not a parent, bad body": {childrenPath + "/2/avatar/upload-url", `{}`, anna.ID, http.StatusNotFound},
+		"missing child":          {childrenPath + "/99/avatar/upload-url", valid, anna.ID, http.StatusNotFound},
+		"unauthorized":           {childrenPath + "/1/avatar/upload-url", valid, 0, http.StatusUnauthorized},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			store := &fakeStore{}
+			decode[map[string]any](t, serveWith(t, avatarFixture(), store, http.MethodPost, tt.path, tt.body, tt.userID), tt.status)
+
+			if store.presigned != "" {
+				t.Fatalf("presigned %q, want nothing presigned", store.presigned)
+			}
+		})
+	}
+}
+
+func TestConfirmChildAvatarUpload(t *testing.T) {
+	children := avatarFixture()
+	store := &fakeStore{objects: map[string]bool{stagedChildAvatar: true, "avatars/old": true, "uploads/avatars/1": true}}
+	rec := serveWith(t, children, store, http.MethodPost, childrenPath+"/1/avatar/uploaded", "", piotr.ID)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204 (body %q)", rec.Code, rec.Body.String())
+	}
+
+	newID := children.children[1].AvatarID
+	if newID == nil || *newID == "old" {
+		t.Fatal("avatar id was not replaced")
+	}
+	// The old avatar and the staged file are gone; a User's staged avatar is untouched.
+	if want := map[string]bool{"avatars/" + *newID: true, "uploads/avatars/1": true}; !maps.Equal(store.objects, want) {
+		t.Fatalf("objects = %v, want %v", store.objects, want)
+	}
+	got := decode[map[string]any](t, serve(t, children, http.MethodGet, childrenPath+"/1", "", anna.ID), http.StatusOK)
+	if want := testStorageURL + "avatars/" + *newID; got["avatarUrl"] != want {
+		t.Fatalf("avatarUrl = %q, want %q", got["avatarUrl"], want)
+	}
+}
+
+func TestConfirmChildAvatarUploadRejected(t *testing.T) {
+	tests := map[string]struct {
+		path   string
+		staged map[string]bool
+		userID int64
+		status int
+	}{
+		"file is not uploaded": {childrenPath + "/1/avatar/uploaded", nil, anna.ID, http.StatusConflict},
+		"not a parent":         {childrenPath + "/2/avatar/uploaded", map[string]bool{"uploads/children/2": true}, anna.ID, http.StatusNotFound},
+		"missing child":        {childrenPath + "/99/avatar/uploaded", nil, anna.ID, http.StatusNotFound},
+		"unauthorized":         {childrenPath + "/1/avatar/uploaded", map[string]bool{stagedChildAvatar: true}, 0, http.StatusUnauthorized},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			children := avatarFixture()
+			objects := map[string]bool{"avatars/old": true}
+			maps.Copy(objects, tt.staged)
+			want := maps.Clone(objects)
+			store := &fakeStore{objects: objects}
+			decode[map[string]any](t, serveWith(t, children, store, http.MethodPost, tt.path, "", tt.userID), tt.status)
+
+			if got := *children.children[1].AvatarID; got != "old" {
+				t.Fatalf("avatar id = %q, want %q", got, "old")
+			}
+			if children.children[2].AvatarID != nil {
+				t.Fatal("other child's avatar was set")
+			}
+			if !maps.Equal(store.objects, want) {
+				t.Fatalf("objects = %v, want %v", store.objects, want)
+			}
+		})
+	}
+}
+
+func TestDeleteChildAvatar(t *testing.T) {
+	children := avatarFixture()
+	store := &fakeStore{objects: map[string]bool{"avatars/old": true, "avatars/other": true}}
+	rec := serveWith(t, children, store, http.MethodDelete, childrenPath+"/1/avatar", "", anna.ID)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204 (body %q)", rec.Code, rec.Body.String())
+	}
+
+	if got := children.children[1].AvatarID; got != nil {
+		t.Fatalf("avatar id = %q, want nil", *got)
+	}
+	if want := map[string]bool{"avatars/other": true}; !maps.Equal(store.objects, want) {
+		t.Fatalf("objects = %v, want %v", store.objects, want)
+	}
+}
+
+func TestDeleteChildAvatarRejected(t *testing.T) {
+	tests := map[string]struct {
+		path   string
+		userID int64
+		status int
+	}{
+		"not a parent":  {childrenPath + "/2/avatar", anna.ID, http.StatusNotFound},
+		"missing child": {childrenPath + "/99/avatar", anna.ID, http.StatusNotFound},
+		"unauthorized":  {childrenPath + "/1/avatar", 0, http.StatusUnauthorized},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			children := avatarFixture()
+			store := &fakeStore{objects: map[string]bool{"avatars/old": true}}
+			decode[map[string]any](t, serveWith(t, children, store, http.MethodDelete, tt.path, "", tt.userID), tt.status)
+
+			if got := children.children[1].AvatarID; got == nil || *got != "old" {
+				t.Fatalf("avatar id = %v, want %q", got, "old")
+			}
+			if !store.objects["avatars/old"] {
+				t.Fatal("avatar file was deleted")
 			}
 		})
 	}
