@@ -53,7 +53,8 @@ func Run(cfg *config.Config) error {
 	jwtManager := util.NewJWTManager([]byte(cfg.Auth.AccessTokenSecret), cfg.Auth.AccessTokenTTL)
 	authHandler := auth.NewHandler(userRepo, store, refreshTokenRepo, jwtManager, cfg.Auth)
 	usersHandler := users.NewHandler(userRepo, store)
-	childrenHandler := children.NewHandler(child.NewChildRepository(db), store)
+	childRepo := child.NewChildRepository(db)
+	childrenHandler := children.NewHandler(childRepo, store)
 
 	r := gin.Default()
 

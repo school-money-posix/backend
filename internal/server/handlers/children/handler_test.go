@@ -54,7 +54,7 @@ func (f *fakeChildren) Create(_ context.Context, parentID int64, c model.Child) 
 	return f.add(c, f.users[parentID]), nil
 }
 
-func (f *fakeChildren) isParent(c *model.Child, userID int64) bool {
+func isParent(c *model.Child, userID int64) bool {
 	for _, p := range c.Parents {
 		if p.ID == userID {
 			return true
@@ -66,7 +66,7 @@ func (f *fakeChildren) isParent(c *model.Child, userID int64) bool {
 func (f *fakeChildren) ListByParent(_ context.Context, parentID int64) ([]model.Child, error) {
 	var out []model.Child
 	for id := int64(1); id <= f.nextID; id++ {
-		if c, ok := f.children[id]; ok && f.isParent(c, parentID) {
+		if c, ok := f.children[id]; ok && isParent(c, parentID) {
 			cp := *c
 			cp.Parents = nil // the list query does not load Parents
 			out = append(out, cp)
@@ -77,7 +77,7 @@ func (f *fakeChildren) ListByParent(_ context.Context, parentID int64) ([]model.
 
 func (f *fakeChildren) GetForParent(_ context.Context, id, parentID int64) (*model.Child, error) {
 	c, ok := f.children[id]
-	if !ok || !f.isParent(c, parentID) {
+	if !ok || !isParent(c, parentID) {
 		return nil, gorm.ErrRecordNotFound
 	}
 	cp := *c
@@ -143,7 +143,7 @@ func TestCreateChild(t *testing.T) {
 }
 
 func TestCreateChildRejected(t *testing.T) {
-	tomorrow := time.Now().UTC().AddDate(0, 0, 1).Format("2006-01-02")
+	dayAfterTomorrow := time.Now().UTC().AddDate(0, 0, 2).Format(time.DateOnly)
 	tests := map[string]struct {
 		body   string
 		userID int64
@@ -155,7 +155,7 @@ func TestCreateChildRejected(t *testing.T) {
 		"missing birth date":    {`{"firstName":"Ola","lastName":"Nowak"}`, anna.ID, http.StatusBadRequest},
 		"birth date not a date": {`{"firstName":"Ola","lastName":"Nowak","birthDate":"09.03.2017"}`, anna.ID, http.StatusBadRequest},
 		"birth date with time":  {`{"firstName":"Ola","lastName":"Nowak","birthDate":"2017-03-09T10:00:00Z"}`, anna.ID, http.StatusBadRequest},
-		"birth date in future":  {`{"firstName":"Ola","lastName":"Nowak","birthDate":"` + tomorrow + `"}`, anna.ID, http.StatusBadRequest},
+		"birth date in future":  {`{"firstName":"Ola","lastName":"Nowak","birthDate":"` + dayAfterTomorrow + `"}`, anna.ID, http.StatusBadRequest},
 		"invalid json":          {`not json`, anna.ID, http.StatusBadRequest},
 		"unauthorized":          {`{"firstName":"Ola","lastName":"Nowak","birthDate":"2017-03-09"}`, 0, http.StatusUnauthorized},
 	}
@@ -169,6 +169,14 @@ func TestCreateChildRejected(t *testing.T) {
 				t.Fatalf("stored %d children, want none", len(children.children))
 			}
 		})
+	}
+}
+
+func TestCreateChildBornToday(t *testing.T) {
+	// "Today" anywhere on Earth must be accepted, including where it is already tomorrow in UTC.
+	for _, today := range []time.Time{time.Now().UTC(), time.Now().Add(13 * time.Hour)} {
+		body := `{"firstName":"Ola","lastName":"Nowak","birthDate":"` + today.Format(time.DateOnly) + `"}`
+		decode[map[string]any](t, serve(t, newChildren(), http.MethodPost, childrenPath, body, anna.ID), http.StatusCreated)
 	}
 }
 
@@ -225,7 +233,7 @@ func TestGetChild(t *testing.T) {
 	assertJSON(t, got, want)
 }
 
-func TestGetChildNotFound(t *testing.T) {
+func TestGetChildRejected(t *testing.T) {
 	children := newChildren()
 	children.add(model.Child{FirstName: "Jan", LastName: "Kowalski", BirthDate: time.Date(2016, 1, 2, 0, 0, 0, 0, time.UTC)}, piotr)
 

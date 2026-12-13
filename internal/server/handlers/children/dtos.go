@@ -10,8 +10,6 @@ import (
 	"school-money-posix/backend/internal/storage"
 )
 
-const dateLayout = "2006-01-02"
-
 type ChildRequest struct {
 	FirstName string `json:"firstName" binding:"required"`
 	LastName  string `json:"lastName" binding:"required"`
@@ -26,11 +24,12 @@ func (r ChildRequest) toChild(now time.Time) (model.Child, error) {
 		return c, errors.New("firstName and lastName must not be blank")
 	}
 
-	birthDate, err := time.Parse(dateLayout, r.BirthDate)
+	birthDate, err := time.Parse(time.DateOnly, r.BirthDate)
 	if err != nil {
 		return c, errors.New("birthDate must be a date in YYYY-MM-DD format")
 	}
-	if birthDate.After(now) {
+	// A date is in the past once it has begun somewhere: the earliest time zone is UTC+14.
+	if birthDate.After(now.Add(14 * time.Hour)) {
 		return c, errors.New("birthDate must not be in the future")
 	}
 	c.BirthDate = birthDate
@@ -58,7 +57,7 @@ func NewChildResponse(c *model.Child, store storage.Storage) ChildResponse {
 		ID:        c.ID,
 		FirstName: c.FirstName,
 		LastName:  c.LastName,
-		BirthDate: c.BirthDate.Format(dateLayout),
+		BirthDate: c.BirthDate.Format(time.DateOnly),
 		AvatarURL: avatar.URL(store, c.AvatarID),
 	}
 	for _, p := range c.Parents {

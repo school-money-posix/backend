@@ -57,19 +57,19 @@ func (h *Handler) Create(ctx *gin.Context) {
 		handlers.Error(ctx, http.StatusBadRequest, err.Error())
 		return
 	}
-	child, err := req.toChild(time.Now())
+	newChild, err := req.toChild(time.Now())
 	if err != nil {
 		handlers.Error(ctx, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	c, err := h.children.Create(ctx.Request.Context(), userID, child)
+	created, err := h.children.Create(ctx.Request.Context(), userID, newChild)
 	if err != nil {
 		handlers.InternalError(ctx, "create child", err)
 		return
 	}
 
-	ctx.JSON(http.StatusCreated, NewChildResponse(c, h.store))
+	ctx.JSON(http.StatusCreated, NewChildResponse(created, h.store))
 }
 
 // @Tags children

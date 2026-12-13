@@ -8,16 +8,16 @@ import (
 	"gorm.io/gorm"
 )
 
-const parentLinkTable = "child_parents"
+// parentJoin limits a query on children to those linked to a Parent.
+const parentJoin = "JOIN child_parents ON child_parents.child_id = children.id"
 
 func (r *childRepository) Create(ctx context.Context, parentID int64, c model.Child) (*model.Child, error) {
-	c.Parents = nil
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Omit("Parents").Create(&c).Error; err != nil {
 			return err
 		}
 		link := map[string]any{"child_id": c.ID, "user_id": parentID}
-		if err := tx.Table(parentLinkTable).Create(link).Error; err != nil {
+		if err := tx.Table("child_parents").Create(link).Error; err != nil {
 			return err
 		}
 		return tx.Model(&c).Association("Parents").Find(&c.Parents)
@@ -31,7 +31,7 @@ func (r *childRepository) Create(ctx context.Context, parentID int64, c model.Ch
 func (r *childRepository) ListByParent(ctx context.Context, parentID int64) ([]model.Child, error) {
 	var list []model.Child
 	err := r.db.WithContext(ctx).
-		Joins("JOIN child_parents ON child_parents.child_id = children.id").
+		Joins(parentJoin).
 		Where("child_parents.user_id = ?", parentID).
 		Order("children.id").
 		Find(&list).Error
@@ -41,7 +41,7 @@ func (r *childRepository) ListByParent(ctx context.Context, parentID int64) ([]m
 func (r *childRepository) GetForParent(ctx context.Context, id, parentID int64) (*model.Child, error) {
 	var c model.Child
 	err := r.db.WithContext(ctx).
-		Joins("JOIN child_parents ON child_parents.child_id = children.id").
+		Joins(parentJoin).
 		Where("children.id = ? AND child_parents.user_id = ?", id, parentID).
 		Preload("Parents", func(db *gorm.DB) *gorm.DB { return db.Order("users.id") }).
 		First(&c).Error
