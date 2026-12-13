@@ -50,13 +50,11 @@ func TestTransferRejected(t *testing.T) {
 		wantErr error
 	}{
 		{name: "zero amount", from: "a", to: "b", amount: 0, wantErr: ledger.ErrInvalidAmount},
+		{name: "negative amount", from: "a", to: "b", amount: -5, wantErr: ledger.ErrInvalidAmount},
 		{name: "deposit kind", from: "a", to: "b", amount: 5, kind: model.TransferKindDeposit, wantErr: gorm.ErrCheckConstraintViolated},
 		{name: "withdrawal kind", from: "a", to: "b", amount: 5, kind: model.TransferKindWithdrawal, wantErr: gorm.ErrCheckConstraintViolated},
-		{name: "negative amount", from: "a", to: "b", amount: -5, wantErr: ledger.ErrInvalidAmount},
 		{name: "same account", from: "a", to: "a", amount: 5, wantErr: ledger.ErrSameAccount},
 		{name: "insufficient funds", from: "a", to: "b", amount: 101, wantErr: ledger.ErrInsufficientFunds},
-		{name: "from external account", from: "external", to: "b", amount: 5, wantErr: ledger.ErrExternalAccount},
-		{name: "to external account", from: "a", to: "external", amount: 5, wantErr: ledger.ErrExternalAccount},
 		{name: "missing from account", from: "missing", to: "b", amount: 5, wantErr: gorm.ErrRecordNotFound},
 		{name: "missing to account", from: "a", to: "missing", amount: 5, wantErr: gorm.ErrRecordNotFound},
 	}
@@ -64,10 +62,9 @@ func TestTransferRejected(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			db := dbtest.DB(t)
 			ids := map[string]int64{
-				"a":        fundedAccount(t, db, 100),
-				"b":        fundedAccount(t, db, 0),
-				"external": externalAccount(t, db),
-				"missing":  999,
+				"a":       fundedAccount(t, db, 100),
+				"b":       fundedAccount(t, db, 0),
+				"missing": 999,
 			}
 
 			_, err := ledger.New(db).Transfer(t.Context(), ledger.TransferParams{
@@ -83,7 +80,6 @@ func TestTransferRejected(t *testing.T) {
 
 			assertBalance(t, db, ids["a"], 100)
 			assertBalance(t, db, ids["b"], 0)
-			assertBalance(t, db, ids["external"], 0)
 			assertTransferCount(t, db, 0)
 		})
 	}
@@ -159,15 +155,6 @@ func fundedAccount(t *testing.T, db *gorm.DB, balance int64) int64 {
 		t.Fatalf("fund account: %v", err)
 	}
 	return account.ID
-}
-
-func externalAccount(t *testing.T, db *gorm.DB) int64 {
-	t.Helper()
-	external, err := ledger.New(db).EnsureExternalAccount(t.Context())
-	if err != nil {
-		t.Fatalf("EnsureExternalAccount: %v", err)
-	}
-	return external.ID
 }
 
 func assertBalance(t *testing.T, db *gorm.DB, accountID, want int64) {

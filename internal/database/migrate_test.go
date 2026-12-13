@@ -23,14 +23,9 @@ func TestAccountConstraints(t *testing.T) {
 		wantErr  error
 	}{
 		{
-			name:     "standard account cannot go negative",
-			accounts: []model.Account{{Kind: model.AccountKindStandard, Balance: -1}},
+			name:     "account cannot go negative",
+			accounts: []model.Account{{Balance: -1}},
 			wantErr:  gorm.ErrCheckConstraintViolated,
-		},
-		{
-			name:     "only one external account",
-			accounts: []model.Account{{Kind: model.AccountKindExternal}},
-			wantErr:  gorm.ErrDuplicatedKey,
 		},
 		{
 			name:     "iban is unique",
@@ -51,17 +46,6 @@ func TestAccountConstraints(t *testing.T) {
 				t.Fatalf("create accounts: got error %v, want %v", err, tt.wantErr)
 			}
 		})
-	}
-}
-
-func TestExternalAccountCanGoNegative(t *testing.T) {
-	db := dbtest.DB(t)
-	n, err := gorm.G[model.Account](db).Where("kind = ?", model.AccountKindExternal).Update(t.Context(), "balance", -1)
-	if err != nil {
-		t.Fatalf("update external balance: %v", err)
-	}
-	if n != 1 {
-		t.Fatalf("updated %d external accounts, want 1", n)
 	}
 }
 

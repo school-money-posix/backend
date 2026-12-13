@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"school-money-posix/backend/internal/database"
-	"school-money-posix/backend/internal/database/ledger"
 
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -96,9 +95,6 @@ func reset(ctx context.Context) error {
 	}
 	if err := db.WithContext(ctx).Exec("TRUNCATE " + strings.Join(tables, ", ") + " RESTART IDENTITY CASCADE").Error; err != nil {
 		return fmt.Errorf("truncate: %w", err)
-	}
-	if _, err := ledger.New(db).EnsureExternalAccount(ctx); err != nil {
-		return fmt.Errorf("ensure external account: %w", err)
 	}
 	return nil
 }

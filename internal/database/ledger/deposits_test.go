@@ -61,8 +61,6 @@ func TestDepositAndWithdrawRejected(t *testing.T) {
 		{name: "deposit zero", account: "a", amount: 0, wantErr: ledger.ErrInvalidAmount},
 		{name: "withdraw negative", withdraw: true, account: "a", amount: -1, wantErr: ledger.ErrInvalidAmount},
 		{name: "withdraw over balance", withdraw: true, account: "a", amount: 101, wantErr: ledger.ErrInsufficientFunds},
-		{name: "deposit to external account", account: "external", amount: 10, wantErr: ledger.ErrExternalAccount},
-		{name: "withdraw from external account", withdraw: true, account: "external", amount: 10, wantErr: ledger.ErrExternalAccount},
 		{name: "deposit to missing account", account: "missing", amount: 10, wantErr: gorm.ErrRecordNotFound},
 		{name: "withdraw from missing account", withdraw: true, account: "missing", amount: 10, wantErr: gorm.ErrRecordNotFound},
 	}
@@ -71,9 +69,8 @@ func TestDepositAndWithdrawRejected(t *testing.T) {
 			db := dbtest.DB(t)
 			l := ledger.New(db)
 			ids := map[string]int64{
-				"a":        newAccount(t, db),
-				"external": externalAccount(t, db),
-				"missing":  999,
+				"a":       newAccount(t, db),
+				"missing": 999,
 			}
 			if _, err := l.Deposit(t.Context(), ids["a"], 100, "top-up"); err != nil {
 				t.Fatalf("Deposit: %v", err)
@@ -90,7 +87,6 @@ func TestDepositAndWithdrawRejected(t *testing.T) {
 			}
 
 			assertBalance(t, db, ids["a"], 100)
-			assertBalance(t, db, ids["external"], 0)
 			assertTransferCount(t, db, 1)
 			assertLedgerConsistent(t, db)
 		})

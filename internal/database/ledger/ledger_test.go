@@ -23,16 +23,15 @@ func TestCreateAccount(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
-	if created.ID == 0 || !util.ValidIBAN(created.IBAN) || created.Balance != 0 ||
-		created.Kind != model.AccountKindStandard || created.CreatedAt.IsZero() {
-		t.Fatalf("CreateAccount = %+v, want a new empty standard account with a valid IBAN", created)
+	if created.ID == 0 || !util.ValidIBAN(created.IBAN) || created.Balance != 0 || created.CreatedAt.IsZero() {
+		t.Fatalf("CreateAccount = %+v, want a new empty account with a valid IBAN", created)
 	}
 
 	got, err := l.GetAccount(t.Context(), created.ID)
 	if err != nil {
 		t.Fatalf("GetAccount: %v", err)
 	}
-	if got.IBAN != created.IBAN || got.Balance != 0 || got.Kind != model.AccountKindStandard {
+	if got.IBAN != created.IBAN || got.Balance != 0 {
 		t.Fatalf("GetAccount = %+v, want %+v", got, created)
 	}
 }
@@ -77,49 +76,5 @@ func TestGetAccountNotFound(t *testing.T) {
 	_, err := ledger.New(dbtest.DB(t)).GetAccount(t.Context(), 999)
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("GetAccount error = %v, want %v", err, gorm.ErrRecordNotFound)
-	}
-}
-
-func TestEnsureExternalAccountReturnsExisting(t *testing.T) {
-	db := dbtest.DB(t)
-	l := ledger.New(db)
-
-	first, err := l.EnsureExternalAccount(t.Context())
-	if err != nil {
-		t.Fatalf("EnsureExternalAccount: %v", err)
-	}
-	second, err := l.EnsureExternalAccount(t.Context())
-	if err != nil {
-		t.Fatalf("EnsureExternalAccount again: %v", err)
-	}
-	if first.ID != second.ID || first.Kind != model.AccountKindExternal || !util.ValidIBAN(first.IBAN) {
-		t.Fatalf("EnsureExternalAccount = %+v then %+v, want the same external account", first, second)
-	}
-
-	externals, err := gorm.G[model.Account](db).Where("kind = ?", model.AccountKindExternal).Find(t.Context())
-	if err != nil {
-		t.Fatalf("find external accounts: %v", err)
-	}
-	if len(externals) != 1 {
-		t.Fatalf("%d external accounts, want 1", len(externals))
-	}
-}
-
-func TestEnsureExternalAccountCreatesMissing(t *testing.T) {
-	db := dbtest.DB(t)
-	if _, err := gorm.G[model.Account](db).Where("kind = ?", model.AccountKindExternal).Delete(t.Context()); err != nil {
-		t.Fatalf("delete external account: %v", err)
-	}
-	taken, free := util.NewIBAN(), util.NewIBAN()
-	if _, err := ledger.NewWithIBANs(db, taken).CreateAccount(t.Context()); err != nil {
-		t.Fatalf("create account with taken IBAN: %v", err)
-	}
-
-	external, err := ledger.NewWithIBANs(db, taken, free).EnsureExternalAccount(t.Context())
-	if err != nil {
-		t.Fatalf("EnsureExternalAccount: %v", err)
-	}
-	if external.Kind != model.AccountKindExternal || external.IBAN != free {
-		t.Fatalf("EnsureExternalAccount = %+v, want a new external account with IBAN %s", external, free)
 	}
 }

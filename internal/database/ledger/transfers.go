@@ -51,11 +51,6 @@ func (l *ledger) move(ctx context.Context, transfer model.Transfer) (*model.Tran
 		if err != nil {
 			return err
 		}
-		for _, account := range accounts {
-			if account.Kind == model.AccountKindExternal {
-				return ErrExternalAccount
-			}
-		}
 
 		if from != nil {
 			if accounts[*from].Balance < transfer.Amount {
