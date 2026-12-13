@@ -113,7 +113,6 @@ func TestConcurrentDepositsAreAllRecorded(t *testing.T) {
 	for _, id := range ids {
 		assertBalance(t, db, id, workers/accounts*amount)
 	}
-	assertBalance(t, db, externalAccount(t, db), -workers*amount)
 	assertTransferCount(t, db, workers)
 	assertLedgerConsistent(t, db)
 }

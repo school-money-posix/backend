@@ -12,12 +12,12 @@ const (
 
 type Transfer struct {
 	ID            int64        `gorm:"primaryKey"`
-	FromAccountID int64        `gorm:"not null;index;check:chk_transfers_distinct_accounts,from_account_id <> to_account_id"`
+	FromAccountID *int64       `gorm:"index;check:chk_transfers_distinct_accounts,from_account_id <> to_account_id"`
 	FromAccount   *Account     `gorm:"foreignKey:FromAccountID;constraint:OnDelete:RESTRICT"`
-	ToAccountID   int64        `gorm:"not null;index"`
+	ToAccountID   *int64       `gorm:"index"`
 	ToAccount     *Account     `gorm:"foreignKey:ToAccountID;constraint:OnDelete:RESTRICT"`
 	Amount        int64        `gorm:"not null;check:chk_transfers_amount_positive,amount > 0"`
-	Kind          TransferKind `gorm:"type:varchar(32);not null"`
+	Kind          TransferKind `gorm:"type:varchar(32);not null;check:chk_transfers_kind_matches_accounts,(from_account_id IS NULL) = (kind = 'deposit') AND (to_account_id IS NULL) = (kind = 'withdrawal')"`
 	Title         string       `gorm:"type:text;not null"`
 	CreatedAt     time.Time    `gorm:"not null"`
 }

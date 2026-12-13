@@ -1,6 +1,7 @@
 package ledger_test
 
 import (
+	"cmp"
 	"errors"
 	"strings"
 	"testing"
@@ -28,7 +29,8 @@ func TestTransfer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Transfer: %v", err)
 	}
-	if transfer.ID == 0 || transfer.FromAccountID != from || transfer.ToAccountID != to || transfer.Amount != 100 ||
+	if transfer.ID == 0 || transfer.FromAccountID == nil || *transfer.FromAccountID != from ||
+		transfer.ToAccountID == nil || *transfer.ToAccountID != to || transfer.Amount != 100 ||
 		transfer.Kind != model.TransferKindTransfer || transfer.Title != "lunch money" || transfer.CreatedAt.IsZero() {
 		t.Fatalf("Transfer = %+v, want the stored transfer", transfer)
 	}
@@ -44,9 +46,12 @@ func TestTransferRejected(t *testing.T) {
 		from    string
 		to      string
 		amount  int64
+		kind    model.TransferKind
 		wantErr error
 	}{
 		{name: "zero amount", from: "a", to: "b", amount: 0, wantErr: ledger.ErrInvalidAmount},
+		{name: "deposit kind", from: "a", to: "b", amount: 5, kind: model.TransferKindDeposit, wantErr: gorm.ErrCheckConstraintViolated},
+		{name: "withdrawal kind", from: "a", to: "b", amount: 5, kind: model.TransferKindWithdrawal, wantErr: gorm.ErrCheckConstraintViolated},
 		{name: "negative amount", from: "a", to: "b", amount: -5, wantErr: ledger.ErrInvalidAmount},
 		{name: "same account", from: "a", to: "a", amount: 5, wantErr: ledger.ErrSameAccount},
 		{name: "insufficient funds", from: "a", to: "b", amount: 101, wantErr: ledger.ErrInsufficientFunds},
@@ -69,7 +74,7 @@ func TestTransferRejected(t *testing.T) {
 				FromAccountID: ids[tt.from],
 				ToAccountID:   ids[tt.to],
 				Amount:        tt.amount,
-				Kind:          model.TransferKindTransfer,
+				Kind:          cmp.Or(tt.kind, model.TransferKindTransfer),
 				Title:         "test",
 			})
 			if !errors.Is(err, tt.wantErr) {

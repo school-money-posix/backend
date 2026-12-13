@@ -2,7 +2,6 @@ package ledger
 
 import (
 	"context"
-	"fmt"
 
 	"school-money-posix/backend/internal/model"
 
@@ -11,80 +10,65 @@ import (
 )
 
 func (l *ledger) Transfer(ctx context.Context, params TransferParams) (*model.Transfer, error) {
-	return l.move(ctx, params, false)
-}
-
-func (l *ledger) Deposit(ctx context.Context, accountID, amount int64, title string) (*model.Transfer, error) {
-	externalID, err := l.externalAccountID(ctx, accountID)
-	if err != nil {
-		return nil, err
-	}
-	return l.move(ctx, TransferParams{
-		FromAccountID: externalID,
-		ToAccountID:   accountID,
-		Amount:        amount,
-		Kind:          model.TransferKindDeposit,
-		Title:         title,
-	}, true)
-}
-
-func (l *ledger) Withdraw(ctx context.Context, accountID, amount int64, title string) (*model.Transfer, error) {
-	externalID, err := l.externalAccountID(ctx, accountID)
-	if err != nil {
-		return nil, err
-	}
-	return l.move(ctx, TransferParams{
-		FromAccountID: accountID,
-		ToAccountID:   externalID,
-		Amount:        amount,
-		Kind:          model.TransferKindWithdrawal,
-		Title:         title,
-	}, true)
-}
-
-func (l *ledger) externalAccountID(ctx context.Context, counterpartyID int64) (int64, error) {
-	external, err := gorm.G[model.Account](l.db).Select("id").Where("kind = ?", model.AccountKindExternal).First(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("find external account: %w", err)
-	}
-	if external.ID == counterpartyID {
-		return 0, ErrExternalAccount
-	}
-	return external.ID, nil
-}
-
-func (l *ledger) move(ctx context.Context, params TransferParams, allowExternal bool) (*model.Transfer, error) {
-	if params.Amount <= 0 {
-		return nil, ErrInvalidAmount
-	}
-	if params.FromAccountID == params.ToAccountID {
-		return nil, ErrSameAccount
-	}
-
-	transfer := model.Transfer{
-		FromAccountID: params.FromAccountID,
-		ToAccountID:   params.ToAccountID,
+	return l.move(ctx, model.Transfer{
+		FromAccountID: &params.FromAccountID,
+		ToAccountID:   &params.ToAccountID,
 		Amount:        params.Amount,
 		Kind:          params.Kind,
 		Title:         params.Title,
+	})
+}
+
+func (l *ledger) Deposit(ctx context.Context, accountID, amount int64, title string) (*model.Transfer, error) {
+	return l.move(ctx, model.Transfer{
+		ToAccountID: &accountID,
+		Amount:      amount,
+		Kind:        model.TransferKindDeposit,
+		Title:       title,
+	})
+}
+
+func (l *ledger) Withdraw(ctx context.Context, accountID, amount int64, title string) (*model.Transfer, error) {
+	return l.move(ctx, model.Transfer{
+		FromAccountID: &accountID,
+		Amount:        amount,
+		Kind:          model.TransferKindWithdrawal,
+		Title:         title,
+	})
+}
+
+func (l *ledger) move(ctx context.Context, transfer model.Transfer) (*model.Transfer, error) {
+	from, to := transfer.FromAccountID, transfer.ToAccountID
+	if transfer.Amount <= 0 {
+		return nil, ErrInvalidAmount
 	}
+	if from != nil && to != nil && *from == *to {
+		return nil, ErrSameAccount
+	}
+
 	err := l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		from, to, err := lockAccounts(ctx, tx, params.FromAccountID, params.ToAccountID)
+		accounts, err := lockAccounts(ctx, tx, from, to)
 		if err != nil {
 			return err
 		}
-		if !allowExternal && (from.Kind == model.AccountKindExternal || to.Kind == model.AccountKindExternal) {
-			return ErrExternalAccount
-		}
-		if from.Kind != model.AccountKindExternal && from.Balance < params.Amount {
-			return ErrInsufficientFunds
+		for _, account := range accounts {
+			if account.Kind == model.AccountKindExternal {
+				return ErrExternalAccount
+			}
 		}
 
-		if err := addToBalance(ctx, tx, from.ID, -params.Amount); err != nil {
-			return err
+		if from != nil {
+			if accounts[*from].Balance < transfer.Amount {
+				return ErrInsufficientFunds
+			}
+			if err := addToBalance(ctx, tx, *from, -transfer.Amount); err != nil {
+				return err
+			}
 		}
-		if err := addToBalance(ctx, tx, to.ID, params.Amount); err != nil {
-			return err
+		if to != nil {
+			if err := addToBalance(ctx, tx, *to, transfer.Amount); err != nil {
+				return err
+			}
 		}
 		return gorm.G[model.Transfer](tx).Create(ctx, &transfer)
 	})
@@ -94,21 +78,28 @@ func (l *ledger) move(ctx context.Context, params TransferParams, allowExternal 
 	return &transfer, nil
 }
 
-func lockAccounts(ctx context.Context, tx *gorm.DB, fromID, toID int64) (from, to model.Account, err error) {
-	accounts, err := gorm.G[model.Account](tx, clause.Locking{Strength: clause.LockingStrengthUpdate}).
-		Where("id IN ?", []int64{fromID, toID}).
+func lockAccounts(ctx context.Context, tx *gorm.DB, ids ...*int64) (map[int64]model.Account, error) {
+	var want []int64
+	for _, id := range ids {
+		if id != nil {
+			want = append(want, *id)
+		}
+	}
+	found, err := gorm.G[model.Account](tx, clause.Locking{Strength: clause.LockingStrengthUpdate}).
+		Where("id IN ?", want).
 		Order("id").
 		Find(ctx)
 	if err != nil {
-		return from, to, err
+		return nil, err
 	}
-	if len(accounts) != 2 {
-		return from, to, gorm.ErrRecordNotFound
+	if len(found) != len(want) {
+		return nil, gorm.ErrRecordNotFound
 	}
-	if accounts[0].ID == fromID {
-		return accounts[0], accounts[1], nil
+	accounts := make(map[int64]model.Account, len(found))
+	for _, account := range found {
+		accounts[account.ID] = account
 	}
-	return accounts[1], accounts[0], nil
+	return accounts, nil
 }
 
 func addToBalance(ctx context.Context, tx *gorm.DB, accountID, delta int64) error {

@@ -15,19 +15,17 @@ func TestDeposit(t *testing.T) {
 	db := dbtest.DB(t)
 	l := ledger.New(db)
 	account := newAccount(t, db)
-	external := externalAccount(t, db)
 
 	transfer, err := l.Deposit(t.Context(), account, 250, "top-up")
 	if err != nil {
 		t.Fatalf("Deposit: %v", err)
 	}
-	if transfer.FromAccountID != external || transfer.ToAccountID != account || transfer.Amount != 250 ||
-		transfer.Kind != model.TransferKindDeposit || transfer.Title != "top-up" {
-		t.Fatalf("Deposit = %+v, want a deposit of 250 from the external account", transfer)
+	if transfer.FromAccountID != nil || transfer.ToAccountID == nil || *transfer.ToAccountID != account ||
+		transfer.Amount != 250 || transfer.Kind != model.TransferKindDeposit || transfer.Title != "top-up" {
+		t.Fatalf("Deposit = %+v, want a deposit of 250 into account %d with no source", transfer, account)
 	}
 
 	assertBalance(t, db, account, 250)
-	assertBalance(t, db, external, -250)
 	assertLedgerConsistent(t, db)
 }
 
@@ -35,7 +33,6 @@ func TestWithdraw(t *testing.T) {
 	db := dbtest.DB(t)
 	l := ledger.New(db)
 	account := newAccount(t, db)
-	external := externalAccount(t, db)
 	if _, err := l.Deposit(t.Context(), account, 250, "top-up"); err != nil {
 		t.Fatalf("Deposit: %v", err)
 	}
@@ -44,13 +41,12 @@ func TestWithdraw(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Withdraw: %v", err)
 	}
-	if transfer.FromAccountID != account || transfer.ToAccountID != external || transfer.Amount != 100 ||
-		transfer.Kind != model.TransferKindWithdrawal || transfer.Title != "PL61109010140000071219812874" {
-		t.Fatalf("Withdraw = %+v, want a withdrawal of 100 to the external account", transfer)
+	if transfer.FromAccountID == nil || *transfer.FromAccountID != account || transfer.ToAccountID != nil ||
+		transfer.Amount != 100 || transfer.Kind != model.TransferKindWithdrawal || transfer.Title != "PL61109010140000071219812874" {
+		t.Fatalf("Withdraw = %+v, want a withdrawal of 100 from account %d with no destination", transfer, account)
 	}
 
 	assertBalance(t, db, account, 150)
-	assertBalance(t, db, external, -150)
 	assertLedgerConsistent(t, db)
 }
 
@@ -94,7 +90,7 @@ func TestDepositAndWithdrawRejected(t *testing.T) {
 			}
 
 			assertBalance(t, db, ids["a"], 100)
-			assertBalance(t, db, ids["external"], -100)
+			assertBalance(t, db, ids["external"], 0)
 			assertTransferCount(t, db, 1)
 			assertLedgerConsistent(t, db)
 		})
@@ -105,7 +101,6 @@ func TestMoneyIsConserved(t *testing.T) {
 	db := dbtest.DB(t)
 	l := ledger.New(db)
 	alice, bob, fund := newAccount(t, db), newAccount(t, db), newAccount(t, db)
-	external := externalAccount(t, db)
 	ctx := t.Context()
 
 	steps := []struct {
@@ -133,7 +128,6 @@ func TestMoneyIsConserved(t *testing.T) {
 	assertBalance(t, db, alice, 50)
 	assertBalance(t, db, bob, 400)
 	assertBalance(t, db, fund, 0)
-	assertBalance(t, db, external, -450)
 }
 
 func newAccount(t *testing.T, db *gorm.DB) int64 {
@@ -147,16 +141,23 @@ func newAccount(t *testing.T, db *gorm.DB) int64 {
 
 func assertLedgerConsistent(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	var total int64
+	var total, net int64
 	if err := db.WithContext(t.Context()).Raw("SELECT COALESCE(SUM(balance), 0) FROM accounts").Scan(&total).Error; err != nil {
 		t.Fatalf("sum balances: %v", err)
 	}
-	if total != 0 {
-		t.Errorf("sum of all balances = %d, want 0", total)
+	err := db.WithContext(t.Context()).Raw(
+		"SELECT COALESCE(SUM(CASE kind WHEN ? THEN amount WHEN ? THEN -amount ELSE 0 END), 0) FROM transfers",
+		model.TransferKindDeposit, model.TransferKindWithdrawal,
+	).Scan(&net).Error
+	if err != nil {
+		t.Fatalf("sum deposits and withdrawals: %v", err)
+	}
+	if total != net {
+		t.Errorf("sum of all balances = %d, want %d (deposits minus withdrawals)", total, net)
 	}
 
 	var mismatched []int64
-	err := db.WithContext(t.Context()).Raw(`
+	err = db.WithContext(t.Context()).Raw(`
 		SELECT a.id FROM accounts a
 		WHERE a.balance <> COALESCE((SELECT SUM(amount) FROM transfers WHERE to_account_id = a.id), 0)
 		                 - COALESCE((SELECT SUM(amount) FROM transfers WHERE from_account_id = a.id), 0)`,

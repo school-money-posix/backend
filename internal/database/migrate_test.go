@@ -1,6 +1,7 @@
 package database_test
 
 import (
+	"cmp"
 	"errors"
 	"testing"
 
@@ -70,12 +71,19 @@ func TestTransferConstraints(t *testing.T) {
 		from    string
 		to      string
 		amount  int64
+		kind    model.TransferKind
 		wantErr error
 	}{
 		{name: "valid", from: "a", to: "b", amount: 1},
 		{name: "amount must be positive", from: "a", to: "b", amount: 0, wantErr: gorm.ErrCheckConstraintViolated},
 		{name: "accounts must differ", from: "a", to: "a", amount: 1, wantErr: gorm.ErrCheckConstraintViolated},
 		{name: "account must exist", from: "a", to: "missing", amount: 1, wantErr: gorm.ErrForeignKeyViolated},
+		{name: "deposit has no source", to: "a", amount: 1, kind: model.TransferKindDeposit},
+		{name: "withdrawal has no destination", from: "a", amount: 1, kind: model.TransferKindWithdrawal},
+		{name: "deposit cannot have a source", from: "a", to: "b", amount: 1, kind: model.TransferKindDeposit, wantErr: gorm.ErrCheckConstraintViolated},
+		{name: "withdrawal cannot have a destination", from: "a", to: "b", amount: 1, kind: model.TransferKindWithdrawal, wantErr: gorm.ErrCheckConstraintViolated},
+		{name: "transfer needs a source", to: "b", amount: 1, wantErr: gorm.ErrCheckConstraintViolated},
+		{name: "transfer needs a destination", from: "a", amount: 1, wantErr: gorm.ErrCheckConstraintViolated},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -88,12 +96,19 @@ func TestTransferConstraints(t *testing.T) {
 				}
 				ids[name] = id
 			}
+			account := func(name string) *int64 {
+				if name == "" {
+					return nil
+				}
+				id := ids[name]
+				return &id
+			}
 
 			err := gorm.G[model.Transfer](db).Create(t.Context(), &model.Transfer{
-				FromAccountID: ids[tt.from],
-				ToAccountID:   ids[tt.to],
+				FromAccountID: account(tt.from),
+				ToAccountID:   account(tt.to),
 				Amount:        tt.amount,
-				Kind:          model.TransferKindTransfer,
+				Kind:          cmp.Or(tt.kind, model.TransferKindTransfer),
 				Title:         "test",
 			})
 			if !errors.Is(err, tt.wantErr) {
