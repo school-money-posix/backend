@@ -19,15 +19,6 @@ import (
 
 const UploadURLTTL = 5 * time.Minute
 
-type UploadRequest struct {
-	ContentType string `json:"contentType" binding:"required,oneof=image/jpeg image/png"`
-	Size        int64  `json:"size" binding:"required,min=1,max=1048576"`
-}
-
-type UploadResponse struct {
-	UploadURL string `json:"uploadUrl"`
-}
-
 // SwapFunc stores the new avatar id (nil clears it) and returns the previous one.
 type SwapFunc func(ctx context.Context, avatarID *string) (*string, error)
 
@@ -36,11 +27,11 @@ type Uploads struct {
 }
 
 // URL returns the public URL of an avatar, or nil when there is none.
-func (u Uploads) URL(avatarID *string) *string {
+func URL(store storage.Storage, avatarID *string) *string {
 	if avatarID == nil {
 		return nil
 	}
-	url := u.Store.PublicURL(storage.AvatarsBucket, *avatarID)
+	url := store.PublicURL(storage.AvatarsBucket, *avatarID)
 	return &url
 }
 
@@ -82,7 +73,7 @@ func (u Uploads) ConfirmUpload(ctx *gin.Context, stagingKey string, swap SwapFun
 		return
 	}
 
-	u.DeleteAvatar(ctx.Request.Context(), oldAvatarID)
+	u.DeleteFile(ctx.Request.Context(), oldAvatarID)
 	u.deleteObject(ctx.Request.Context(), storage.UploadsBucket, stagingKey)
 
 	ctx.Status(http.StatusNoContent)
@@ -96,14 +87,14 @@ func (u Uploads) Delete(ctx *gin.Context, swap SwapFunc) {
 		return
 	}
 
-	u.DeleteAvatar(ctx.Request.Context(), oldAvatarID)
+	u.DeleteFile(ctx.Request.Context(), oldAvatarID)
 
 	ctx.Status(http.StatusNoContent)
 }
 
-// DeleteAvatar removes an avatar file, if any. Storage errors are only logged: the id is
+// DeleteFile removes an avatar file, if any. Storage errors are only logged: the id is
 // already gone, so a leftover file is harmless.
-func (u Uploads) DeleteAvatar(ctx context.Context, avatarID *string) {
+func (u Uploads) DeleteFile(ctx context.Context, avatarID *string) {
 	if avatarID != nil {
 		u.deleteObject(ctx, storage.AvatarsBucket, *avatarID)
 	}

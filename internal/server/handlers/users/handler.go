@@ -54,6 +54,7 @@ func (h *Handler) DeleteAvatar(ctx *gin.Context) {
 		handlers.Error(ctx, http.StatusUnauthorized, "unauthorized")
 		return
 	}
+
 	h.avatars.Delete(ctx, h.swapAvatar(userID))
 }
 
@@ -88,6 +89,7 @@ func (h *Handler) RequestAvatarUpload(ctx *gin.Context) {
 		handlers.Error(ctx, http.StatusUnauthorized, "unauthorized")
 		return
 	}
+
 	h.avatars.RequestUpload(ctx, avatarUploadKey(userID))
 }
 
@@ -101,6 +103,7 @@ func (h *Handler) ConfirmAvatarUpload(ctx *gin.Context) {
 		handlers.Error(ctx, http.StatusUnauthorized, "unauthorized")
 		return
 	}
+
 	h.avatars.ConfirmUpload(ctx, avatarUploadKey(userID), h.swapAvatar(userID))
 }
 

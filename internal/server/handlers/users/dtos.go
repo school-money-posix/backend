@@ -23,7 +23,7 @@ func NewUserResponse(u *model.User, store storage.Storage) UserResponse {
 		FirstName: u.FirstName,
 		LastName:  u.LastName,
 		Email:     u.Email,
-		AvatarURL: avatar.Uploads{Store: store}.URL(u.AvatarID),
+		AvatarURL: avatar.URL(store, u.AvatarID),
 		Role:      u.Role,
 	}
 }
