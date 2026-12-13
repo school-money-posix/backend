@@ -516,7 +516,11 @@ func TestAddParentRejected(t *testing.T) {
 	}
 }
 
-const stagedChildAvatar = "uploads/children/1"
+// Each Parent stages a Child avatar under their own key.
+const (
+	annaStaged  = "uploads/child-avatars/1/1"
+	piotrStaged = "uploads/child-avatars/1/2"
+)
 
 // avatarFixture: Child 1 (Parents Anna and Piotr) with avatar "old", Child 2 (Parent Piotr only).
 func avatarFixture() *fakeChildren {
@@ -532,7 +536,7 @@ func TestRequestChildAvatarUpload(t *testing.T) {
 	body := `{"contentType":"image/png","size":1048576}`
 	got := decode[map[string]any](t, serveWith(t, children, store, http.MethodPost, childrenPath+"/1/avatar/upload-url", body, anna.ID), http.StatusOK)
 
-	if want := testStorageURL + "upload/" + stagedChildAvatar; got["uploadUrl"] != want {
+	if want := testStorageURL + "upload/" + annaStaged; got["uploadUrl"] != want {
 		t.Fatalf("uploadUrl = %q, want %q", got["uploadUrl"], want)
 	}
 	if got := *children.children[1].AvatarID; got != "old" {
@@ -570,7 +574,7 @@ func TestRequestChildAvatarUploadRejected(t *testing.T) {
 
 func TestConfirmChildAvatarUpload(t *testing.T) {
 	children := avatarFixture()
-	store := &fakeStore{objects: map[string]bool{stagedChildAvatar: true, "avatars/old": true, "uploads/avatars/1": true}}
+	store := &fakeStore{objects: map[string]bool{piotrStaged: true, annaStaged: true, "avatars/old": true, "uploads/avatars/1": true}}
 	rec := serveWith(t, children, store, http.MethodPost, childrenPath+"/1/avatar/uploaded", "", piotr.ID)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("status = %d, want 204 (body %q)", rec.Code, rec.Body.String())
@@ -580,8 +584,8 @@ func TestConfirmChildAvatarUpload(t *testing.T) {
 	if newID == nil || *newID == "old" {
 		t.Fatal("avatar id was not replaced")
 	}
-	// The old avatar and the staged file are gone; a User's staged avatar is untouched.
-	if want := map[string]bool{"avatars/" + *newID: true, "uploads/avatars/1": true}; !maps.Equal(store.objects, want) {
+	// The old avatar and the staged file are gone; the other Parent's and a User's staged files are untouched.
+	if want := map[string]bool{"avatars/" + *newID: true, annaStaged: true, "uploads/avatars/1": true}; !maps.Equal(store.objects, want) {
 		t.Fatalf("objects = %v, want %v", store.objects, want)
 	}
 	got := decode[map[string]any](t, serve(t, children, http.MethodGet, childrenPath+"/1", "", anna.ID), http.StatusOK)
@@ -597,10 +601,11 @@ func TestConfirmChildAvatarUploadRejected(t *testing.T) {
 		userID int64
 		status int
 	}{
-		"file is not uploaded": {childrenPath + "/1/avatar/uploaded", nil, anna.ID, http.StatusConflict},
-		"not a parent":         {childrenPath + "/2/avatar/uploaded", map[string]bool{"uploads/children/2": true}, anna.ID, http.StatusNotFound},
-		"missing child":        {childrenPath + "/99/avatar/uploaded", nil, anna.ID, http.StatusNotFound},
-		"unauthorized":         {childrenPath + "/1/avatar/uploaded", map[string]bool{stagedChildAvatar: true}, 0, http.StatusUnauthorized},
+		"file is not uploaded":  {childrenPath + "/1/avatar/uploaded", nil, anna.ID, http.StatusConflict},
+		"other parent's upload": {childrenPath + "/1/avatar/uploaded", map[string]bool{annaStaged: true}, piotr.ID, http.StatusConflict},
+		"not a parent":          {childrenPath + "/2/avatar/uploaded", map[string]bool{"uploads/child-avatars/2/1": true}, anna.ID, http.StatusNotFound},
+		"missing child":         {childrenPath + "/99/avatar/uploaded", nil, anna.ID, http.StatusNotFound},
+		"unauthorized":          {childrenPath + "/1/avatar/uploaded", map[string]bool{annaStaged: true}, 0, http.StatusUnauthorized},
 	}
 
 	for name, tt := range tests {

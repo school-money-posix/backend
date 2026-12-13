@@ -246,7 +246,8 @@ func (h *Handler) RequestAvatarUpload(ctx *gin.Context) {
 		return
 	}
 
-	h.avatars.RequestUpload(ctx, avatarUploadKey(c.ID))
+	userID, _ := middleware.UserID(ctx)
+	h.avatars.RequestUpload(ctx, avatarUploadKey(c.ID, userID))
 }
 
 // @Tags children
@@ -260,7 +261,8 @@ func (h *Handler) ConfirmAvatarUpload(ctx *gin.Context) {
 		return
 	}
 
-	h.avatars.ConfirmUpload(ctx, avatarUploadKey(c.ID), h.swapAvatar(c.ID))
+	userID, _ := middleware.UserID(ctx)
+	h.avatars.ConfirmUpload(ctx, avatarUploadKey(c.ID, userID), h.swapAvatar(c.ID))
 }
 
 // @Tags children
@@ -283,10 +285,11 @@ func (h *Handler) swapAvatar(childID int64) avatar.SwapFunc {
 	}
 }
 
-// avatarUploadKey is where a Child's avatar waits in the uploads bucket until it is confirmed.
-// The "children/" prefix keeps it apart from User avatars, staged under "avatars/".
-func avatarUploadKey(childID int64) string {
-	return "children/" + strconv.FormatInt(childID, 10)
+// avatarUploadKey is where a Parent's new avatar for a Child waits in the uploads bucket until it
+// is confirmed. Each Parent has their own key, so one cannot confirm the other's upload, and the
+// "child-avatars/" prefix keeps it apart from User avatars, staged under "avatars/".
+func avatarUploadKey(childID, parentID int64) string {
+	return "child-avatars/" + strconv.FormatInt(childID, 10) + "/" + strconv.FormatInt(parentID, 10)
 }
 
 // childOfCurrentUser loads the Child from the :id path parameter. It answers 404 when the
