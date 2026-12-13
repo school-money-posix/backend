@@ -26,7 +26,7 @@ func NewPostgres(cfg config.DatabaseConfig) (*gorm.DB, error) {
 	sqlDB.SetMaxIdleConns(cfg.MaxIdleConns)
 	sqlDB.SetMaxOpenConns(cfg.MaxOpenConns)
 
-	if err := db.AutoMigrate(&model.User{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.Child{}); err != nil {
 		return nil, fmt.Errorf("auto migrate: %w", err)
 	}
 
