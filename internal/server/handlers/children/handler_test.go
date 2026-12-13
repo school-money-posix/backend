@@ -3,6 +3,7 @@ package children
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -75,6 +76,24 @@ func (f *fakeChildren) ListByParent(_ context.Context, parentID int64) ([]model.
 	return out, nil
 }
 
+func (f *fakeChildren) Update(_ context.Context, c *model.Child) error {
+	stored, ok := f.children[c.ID]
+	if !ok {
+		return gorm.ErrRecordNotFound
+	}
+	stored.FirstName, stored.LastName, stored.BirthDate = c.FirstName, c.LastName, c.BirthDate
+	return nil
+}
+
+func (f *fakeChildren) Delete(_ context.Context, id int64) (*string, error) {
+	c, ok := f.children[id]
+	if !ok {
+		return nil, gorm.ErrRecordNotFound
+	}
+	delete(f.children, id)
+	return c.AvatarID, nil
+}
+
 func (f *fakeChildren) GetForParent(_ context.Context, id, parentID int64) (*model.Child, error) {
 	c, ok := f.children[id]
 	if !ok || !isParent(c, parentID) {
@@ -84,22 +103,36 @@ func (f *fakeChildren) GetForParent(_ context.Context, id, parentID int64) (*mod
 	return &cp, nil
 }
 
-type fakeStore struct{}
+// fakeStore keeps "bucket/key" of every stored object.
+type fakeStore struct {
+	objects map[string]bool
+}
 
-func (fakeStore) PresignPut(context.Context, string, string, string, int64, time.Duration) (string, error) {
+func (f *fakeStore) PresignPut(context.Context, string, string, string, int64, time.Duration) (string, error) {
 	return "", nil
 }
-func (fakeStore) Copy(context.Context, string, string, string, string) error { return nil }
-func (fakeStore) Delete(context.Context, string, string) error               { return nil }
-func (fakeStore) PublicURL(bucket, key string) string                        { return testStorageURL + bucket + "/" + key }
+
+func (f *fakeStore) Copy(context.Context, string, string, string, string) error { return nil }
+
+func (f *fakeStore) Delete(_ context.Context, bucket, key string) error {
+	delete(f.objects, bucket+"/"+key)
+	return nil
+}
+
+func (f *fakeStore) PublicURL(bucket, key string) string { return testStorageURL + bucket + "/" + key }
 
 func serve(t *testing.T, children *fakeChildren, method, path, body string, userID int64) *httptest.ResponseRecorder {
+	t.Helper()
+	return serveWith(t, children, &fakeStore{}, method, path, body, userID)
+}
+
+func serveWith(t *testing.T, children *fakeChildren, store *fakeStore, method, path, body string, userID int64) *httptest.ResponseRecorder {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	jwt := util.NewJWTManager([]byte("test-secret-of-at-least-32-bytes-long"), time.Minute)
 
 	r := gin.New()
-	NewHandler(children, fakeStore{}).RegisterRoutes(r.Group("/", middleware.Auth(jwt)))
+	NewHandler(children, store).RegisterRoutes(r.Group("/", middleware.Auth(jwt)))
 
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -255,6 +288,118 @@ func TestGetChildRejected(t *testing.T) {
 
 			if tt.status == http.StatusNotFound && got["error"] != "child not found" {
 				t.Fatalf("error = %q, want %q", got["error"], "child not found")
+			}
+		})
+	}
+}
+
+func olaWithParents(children *fakeChildren, avatarID *string) {
+	children.add(model.Child{FirstName: "Ola", LastName: "Nowak", BirthDate: time.Date(2017, 3, 9, 0, 0, 0, 0, time.UTC), AvatarID: avatarID}, anna, piotr)
+}
+
+func TestUpdateChild(t *testing.T) {
+	children := newChildren()
+	olaWithParents(children, nil)
+	body := `{"firstName":" Aleksandra","lastName":"Nowak-Kowalska","birthDate":"2017-03-10"}`
+	got := decode[map[string]any](t, serve(t, children, http.MethodPut, childrenPath+"/1", body, piotr.ID), http.StatusOK)
+
+	want := map[string]any{
+		"id": 1.0, "firstName": "Aleksandra", "lastName": "Nowak-Kowalska", "birthDate": "2017-03-10", "avatarUrl": nil,
+		"parents": []any{
+			map[string]any{"id": 1.0, "firstName": "Anna", "lastName": "Nowak", "avatarUrl": nil},
+			map[string]any{"id": 2.0, "firstName": "Piotr", "lastName": "Nowak", "avatarUrl": nil},
+		},
+	}
+	assertJSON(t, got, want)
+	// The other Parent sees the change.
+	assertJSON(t, decode[map[string]any](t, serve(t, children, http.MethodGet, childrenPath+"/1", "", anna.ID), http.StatusOK), want)
+}
+
+func TestUpdateChildRejected(t *testing.T) {
+	children := newChildren()
+	olaWithParents(children, nil)
+	children.add(model.Child{FirstName: "Jan", LastName: "Kowalski", BirthDate: time.Date(2016, 1, 2, 0, 0, 0, 0, time.UTC)}, piotr)
+	valid := `{"firstName":"Aleksandra","lastName":"Nowak","birthDate":"2017-03-10"}`
+
+	tests := map[string]struct {
+		path   string
+		body   string
+		userID int64
+		status int
+	}{
+		"blank last name":      {childrenPath + "/1", `{"firstName":"Ola","lastName":" ","birthDate":"2017-03-09"}`, anna.ID, http.StatusBadRequest},
+		"missing birth date":   {childrenPath + "/1", `{"firstName":"Ola","lastName":"Nowak"}`, anna.ID, http.StatusBadRequest},
+		"birth date in future": {childrenPath + "/1", `{"firstName":"Ola","lastName":"Nowak","birthDate":"2999-01-01"}`, anna.ID, http.StatusBadRequest},
+		"not a parent":         {childrenPath + "/2", valid, anna.ID, http.StatusNotFound},
+		"missing child":        {childrenPath + "/99", valid, anna.ID, http.StatusNotFound},
+		"unauthorized":         {childrenPath + "/1", valid, 0, http.StatusUnauthorized},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			decode[map[string]any](t, serve(t, children, http.MethodPut, tt.path, tt.body, tt.userID), tt.status)
+
+			if c := children.children[1]; c.FirstName != "Ola" || c.BirthDate.Day() != 9 {
+				t.Fatalf("child changed to %+v", c)
+			}
+			if c := children.children[2]; c.FirstName != "Jan" {
+				t.Fatalf("other child changed to %+v", c)
+			}
+		})
+	}
+}
+
+func TestDeleteChild(t *testing.T) {
+	avatarID := "ola"
+	tests := map[string]struct {
+		avatarID *string
+		want     map[string]bool
+	}{
+		"with avatar":    {&avatarID, map[string]bool{"avatars/other": true}},
+		"without avatar": {nil, map[string]bool{"avatars/ola": true, "avatars/other": true}},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			children := newChildren()
+			olaWithParents(children, tt.avatarID)
+			store := &fakeStore{objects: map[string]bool{"avatars/ola": true, "avatars/other": true}}
+
+			rec := serveWith(t, children, store, http.MethodDelete, childrenPath+"/1", "", piotr.ID)
+			if rec.Code != http.StatusNoContent {
+				t.Fatalf("status = %d, want 204 (body %q)", rec.Code, rec.Body.String())
+			}
+
+			for _, parent := range []int64{anna.ID, piotr.ID} {
+				decode[map[string]any](t, serve(t, children, http.MethodGet, childrenPath+"/1", "", parent), http.StatusNotFound)
+			}
+			if !maps.Equal(store.objects, tt.want) {
+				t.Fatalf("objects = %v, want %v", store.objects, tt.want)
+			}
+		})
+	}
+}
+
+func TestDeleteChildRejected(t *testing.T) {
+	children := newChildren()
+	children.add(model.Child{FirstName: "Jan", LastName: "Kowalski", BirthDate: time.Date(2016, 1, 2, 0, 0, 0, 0, time.UTC)}, piotr)
+
+	tests := map[string]struct {
+		path   string
+		userID int64
+		status int
+	}{
+		"not a parent":  {childrenPath + "/1", anna.ID, http.StatusNotFound},
+		"missing child": {childrenPath + "/99", piotr.ID, http.StatusNotFound},
+		"unauthorized":  {childrenPath + "/1", 0, http.StatusUnauthorized},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			decode[map[string]any](t, serve(t, children, http.MethodDelete, tt.path, "", tt.userID), tt.status)
+
+			if _, ok := children.children[1]; !ok {
+				t.Fatal("child was deleted")
 			}
 		})
 	}

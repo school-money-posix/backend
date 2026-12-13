@@ -50,3 +50,30 @@ func (r *childRepository) GetForParent(ctx context.Context, id, parentID int64) 
 	}
 	return &c, nil
 }
+
+func (r *childRepository) Update(ctx context.Context, c *model.Child) error {
+	res := r.db.WithContext(ctx).Model(&model.Child{ID: c.ID}).Updates(map[string]any{
+		"first_name": c.FirstName,
+		"last_name":  c.LastName,
+		"birth_date": c.BirthDate,
+	})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+func (r *childRepository) Delete(ctx context.Context, id int64) (*string, error) {
+	var deleted model.Child
+	err := r.db.WithContext(ctx).Raw("DELETE FROM children WHERE id = ? RETURNING id, avatar_id", id).Scan(&deleted).Error
+	if err != nil {
+		return nil, err
+	}
+	if deleted.ID == 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return deleted.AvatarID, nil
+}
