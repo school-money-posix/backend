@@ -23,8 +23,8 @@ type ChildRepository interface {
 	// gorm.ErrRecordNotFound when it is gone.
 	Delete(ctx context.Context, id int64) (*string, error)
 	// AddParent links userID to the Child as another Parent. It returns gorm.ErrDuplicatedKey when
-	// the User already is a Parent and gorm.ErrForeignKeyViolated when the Child is gone.
-	AddParent(ctx context.Context, id, userID int64) error
+	// the User already is a Parent and gorm.ErrForeignKeyViolated when the Child or the User is gone.
+	AddParent(ctx context.Context, childID, userID int64) error
 }
 
 type childRepository struct {

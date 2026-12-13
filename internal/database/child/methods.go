@@ -77,10 +77,10 @@ func (r *childRepository) Delete(ctx context.Context, id int64) (*string, error)
 	return deleted.AvatarID, nil
 }
 
-func (r *childRepository) AddParent(ctx context.Context, id, userID int64) error {
-	return addParent(r.db.WithContext(ctx), id, userID)
+func (r *childRepository) AddParent(ctx context.Context, childID, userID int64) error {
+	return addParent(r.db.WithContext(ctx), childID, userID)
 }
 
-func addParent(db *gorm.DB, id, userID int64) error {
-	return db.Table("child_parents").Create(map[string]any{"child_id": id, "user_id": userID}).Error
+func addParent(db *gorm.DB, childID, userID int64) error {
+	return db.Table("child_parents").Create(map[string]any{"child_id": childID, "user_id": userID}).Error
 }

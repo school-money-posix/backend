@@ -25,7 +25,7 @@ type childStore interface {
 	GetForParent(ctx context.Context, id, parentID int64) (*model.Child, error)
 	SetDetails(ctx context.Context, id int64, details model.Child) error
 	Delete(ctx context.Context, id int64) (*string, error)
-	AddParent(ctx context.Context, id, userID int64) error
+	AddParent(ctx context.Context, childID, userID int64) error
 }
 
 type userStore interface {

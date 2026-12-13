@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -105,8 +106,8 @@ func (f *fakeChildren) GetByEmail(_ context.Context, email string) (*model.User,
 	return nil, gorm.ErrRecordNotFound
 }
 
-func (f *fakeChildren) AddParent(_ context.Context, id, userID int64) error {
-	c, ok := f.children[id]
+func (f *fakeChildren) AddParent(_ context.Context, childID, userID int64) error {
+	c, ok := f.children[childID]
 	if !ok {
 		return gorm.ErrForeignKeyViolated
 	}
@@ -430,6 +431,10 @@ func TestDeleteChildRejected(t *testing.T) {
 	}
 }
 
+func parentsPath(childID int) string {
+	return childrenPath + "/" + strconv.Itoa(childID) + "/parents"
+}
+
 func TestAddParent(t *testing.T) {
 	children := newChildren()
 	children.add(model.Child{FirstName: "Ola", LastName: "Nowak", BirthDate: time.Date(2017, 3, 9, 0, 0, 0, 0, time.UTC)}, anna)
@@ -459,15 +464,16 @@ func TestAddParentRejected(t *testing.T) {
 		status int
 		error  string
 	}{
-		"unknown email":          {childrenPath + "/1/parents", `{"email":"nobody@example.com"}`, anna.ID, http.StatusNotFound, "user not found"},
-		"already a parent":       {childrenPath + "/1/parents", `{"email":"marek@example.com"}`, anna.ID, http.StatusConflict, "user is already a parent of this child"},
-		"yourself":               {childrenPath + "/1/parents", `{"email":"anna@example.com"}`, anna.ID, http.StatusConflict, "user is already a parent of this child"},
-		"malformed email":        {childrenPath + "/1/parents", `{"email":"piotr"}`, anna.ID, http.StatusBadRequest, ""},
-		"missing email":          {childrenPath + "/1/parents", `{}`, anna.ID, http.StatusBadRequest, ""},
-		"not a parent":           {childrenPath + "/2/parents", `{"email":"anna@example.com"}`, anna.ID, http.StatusNotFound, "child not found"},
-		"not a parent, bad body": {childrenPath + "/2/parents", `{}`, anna.ID, http.StatusNotFound, "child not found"},
-		"missing child":          {childrenPath + "/99/parents", `{"email":"piotr@example.com"}`, anna.ID, http.StatusNotFound, "child not found"},
-		"unauthorized":           {childrenPath + "/1/parents", `{"email":"piotr@example.com"}`, 0, http.StatusUnauthorized, ""},
+		"unknown email":          {parentsPath(1), `{"email":"nobody@example.com"}`, anna.ID, http.StatusNotFound, "user not found"},
+		"already a parent":       {parentsPath(1), `{"email":"marek@example.com"}`, anna.ID, http.StatusConflict, "user is already a parent of this child"},
+		"yourself":               {parentsPath(1), `{"email":"anna@example.com"}`, anna.ID, http.StatusConflict, "user is already a parent of this child"},
+		"malformed email":        {parentsPath(1), `{"email":"piotr"}`, anna.ID, http.StatusBadRequest, ""},
+		"email with spaces":      {parentsPath(1), `{"email":" piotr@example.com "}`, anna.ID, http.StatusBadRequest, ""},
+		"missing email":          {parentsPath(1), `{}`, anna.ID, http.StatusBadRequest, ""},
+		"not a parent":           {parentsPath(2), `{"email":"anna@example.com"}`, anna.ID, http.StatusNotFound, "child not found"},
+		"not a parent, bad body": {parentsPath(2), `{}`, anna.ID, http.StatusNotFound, "child not found"},
+		"missing child":          {parentsPath(99), `{"email":"piotr@example.com"}`, anna.ID, http.StatusNotFound, "child not found"},
+		"unauthorized":           {parentsPath(1), `{"email":"piotr@example.com"}`, 0, http.StatusUnauthorized, ""},
 	}
 
 	for name, tt := range tests {
