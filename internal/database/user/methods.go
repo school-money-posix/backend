@@ -60,3 +60,18 @@ func (r *userRepository) SetAvatarID(ctx context.Context, id int64, avatarID *st
 	}
 	return old.AvatarID, nil
 }
+
+func (r *userRepository) UpdateProfile(ctx context.Context, id int64, params UpdateProfileParams) (*model.User, error) {
+	var updated model.User
+	err := gorm.G[model.User](r.db).Raw(
+		"UPDATE users SET first_name = ?, last_name = ?, email = ? WHERE id = ? RETURNING *",
+		params.FirstName, params.LastName, util.NormalizeEmail(params.Email), id,
+	).Scan(ctx, &updated)
+	if err != nil {
+		return nil, err
+	}
+	if updated.ID == 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return &updated, nil
+}

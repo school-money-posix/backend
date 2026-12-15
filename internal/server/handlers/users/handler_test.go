@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"school-money-posix/backend/internal/database/user"
 	"school-money-posix/backend/internal/model"
 	"school-money-posix/backend/internal/server/cookies"
 	"school-money-posix/backend/internal/server/handlers"
@@ -59,6 +60,21 @@ func (f fakeUsers) SetAvatarID(_ context.Context, id int64, avatarID *string) (*
 	old := u.AvatarID
 	u.AvatarID = avatarID
 	return old, nil
+}
+
+func (f fakeUsers) UpdateProfile(_ context.Context, id int64, params user.UpdateProfileParams) (*model.User, error) {
+	u, ok := f[id]
+	if !ok {
+		return nil, gorm.ErrRecordNotFound
+	}
+	for _, other := range f {
+		if other.ID != id && other.Email == params.Email {
+			return nil, gorm.ErrDuplicatedKey
+		}
+	}
+	u.FirstName, u.LastName, u.Email = params.FirstName, params.LastName, params.Email
+	c := *u
+	return &c, nil
 }
 
 type fakeStore struct {
@@ -163,6 +179,56 @@ func TestMeDeletedUser(t *testing.T) {
 
 	if want := "user not found"; got.Error != want {
 		t.Fatalf("error = %q, want %q", got.Error, want)
+	}
+}
+
+func TestUpdateProfile(t *testing.T) {
+	users, store := newUsers(nil), &fakeStore{}
+	body := `{"firstName":" Anna ","lastName":"Kowalska ","email":"anna.k@example.com"}`
+	got := decode[UserResponse](t, serve(t, users, store, http.MethodPut, mePath, body, admin.ID), http.StatusOK)
+
+	want := UserResponse{ID: admin.ID, FirstName: "Anna", LastName: "Kowalska", Email: "anna.k@example.com", Role: model.RoleAdmin}
+	if got != want {
+		t.Fatalf("body = %+v, want %+v", got, want)
+	}
+	if got := decode[UserResponse](t, serve(t, users, store, http.MethodGet, mePath, "", admin.ID), http.StatusOK); got != want {
+		t.Fatalf("me after update = %+v, want %+v", got, want)
+	}
+}
+
+func TestUpdateProfileRejected(t *testing.T) {
+	ben := model.User{ID: 8, FirstName: "Ben", LastName: "Nowak", Email: "ben@example.com", Role: model.RoleUser}
+	valid := `{"firstName":"Anna","lastName":"Kowalska","email":"anna.k@example.com"}`
+
+	tests := map[string]struct {
+		body   string
+		userID int64
+		status int
+		error  string
+	}{
+		"blank first name":  {`{"firstName":" ","lastName":"Kowalska","email":"anna.k@example.com"}`, admin.ID, http.StatusBadRequest, "firstName and lastName must not be blank"},
+		"missing last name": {`{"firstName":"Anna","email":"anna.k@example.com"}`, admin.ID, http.StatusBadRequest, ""},
+		"missing email":     {`{"firstName":"Anna","lastName":"Kowalska"}`, admin.ID, http.StatusBadRequest, ""},
+		"invalid email":     {`{"firstName":"Anna","lastName":"Kowalska","email":"anna.k"}`, admin.ID, http.StatusBadRequest, ""},
+		"invalid json":      {`not json`, admin.ID, http.StatusBadRequest, ""},
+		"email taken":       {`{"firstName":"Anna","lastName":"Kowalska","email":"ben@example.com"}`, admin.ID, http.StatusConflict, "email already taken"},
+		"deleted user":      {valid, 99, http.StatusNotFound, "user not found"},
+		"unauthorized":      {valid, 0, http.StatusUnauthorized, ""},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			users, other := newUsers(nil), ben
+			users[ben.ID] = &other
+			got := decode[handlers.ErrorResponse](t, serve(t, users, &fakeStore{}, http.MethodPut, mePath, tt.body, tt.userID), tt.status)
+
+			if tt.error != "" && got.Error != tt.error {
+				t.Fatalf("error = %q, want %q", got.Error, tt.error)
+			}
+			if got := *users[admin.ID]; got != admin {
+				t.Fatalf("user changed to %+v", got)
+			}
+		})
 	}
 }
 

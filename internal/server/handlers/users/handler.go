@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"school-money-posix/backend/internal/database/user"
 	"school-money-posix/backend/internal/model"
 	"school-money-posix/backend/internal/server/handlers"
 	"school-money-posix/backend/internal/server/handlers/avatar"
@@ -24,6 +25,7 @@ const (
 type userStore interface {
 	GetByID(ctx context.Context, id int64) (*model.User, error)
 	SetAvatarID(ctx context.Context, id int64, avatarID *string) (*string, error)
+	UpdateProfile(ctx context.Context, id int64, params user.UpdateProfileParams) (*model.User, error)
 }
 
 type Handler struct {
@@ -32,12 +34,13 @@ type Handler struct {
 }
 
 func NewHandler(users userStore, store storage.Storage) *Handler {
-	return &Handler{users: users, avatars: avatar.Uploads{Store: store, NotFound: "user not found"}}
+	return &Handler{users: users, avatars: avatar.Uploads{Store: store, NotFound: userNotFoundMessage}}
 }
 
 func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g := r.Group(basePath)
 	g.GET("/me", h.Me)
+	g.PUT("/me", h.UpdateProfile)
 	g.POST("/me/avatar/upload-url", h.RequestAvatarUpload)
 	g.POST("/me/avatar/uploaded", h.ConfirmAvatarUpload)
 	g.DELETE("/me/avatar", h.DeleteAvatar)
@@ -66,11 +69,46 @@ func (h *Handler) Me(ctx *gin.Context) {
 
 	u, err := h.users.GetByID(ctx.Request.Context(), userID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		handlers.Error(ctx, http.StatusNotFound, "user not found")
+		userNotFound(ctx)
 		return
 	}
 	if err != nil {
 		handlers.InternalError(ctx, "get user", err)
+		return
+	}
+
+	ctx.JSON(http.StatusOK, NewUserResponse(u, h.avatars.Store))
+}
+
+func (h *Handler) UpdateProfile(ctx *gin.Context) {
+	userID, ok := middleware.UserID(ctx)
+	if !ok {
+		handlers.Error(ctx, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	var req UpdateProfileRequest
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		handlers.Error(ctx, http.StatusBadRequest, err.Error())
+		return
+	}
+	params, err := req.toParams()
+	if err != nil {
+		handlers.Error(ctx, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	u, err := h.users.UpdateProfile(ctx.Request.Context(), userID, params)
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		handlers.Error(ctx, http.StatusConflict, "email already taken")
+		return
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		userNotFound(ctx)
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "update profile", err)
 		return
 	}
 
@@ -114,4 +152,10 @@ func (h *Handler) swapAvatar(userID int64) avatar.SwapFunc {
 
 func avatarUploadKey(userID int64) string {
 	return "avatars/" + strconv.FormatInt(userID, 10)
+}
+
+const userNotFoundMessage = "user not found"
+
+func userNotFound(ctx *gin.Context) {
+	handlers.Error(ctx, http.StatusNotFound, userNotFoundMessage)
 }

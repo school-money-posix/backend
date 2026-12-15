@@ -1,10 +1,28 @@
 package users
 
 import (
+	"errors"
+	"strings"
+
+	"school-money-posix/backend/internal/database/user"
 	"school-money-posix/backend/internal/model"
 	"school-money-posix/backend/internal/server/handlers/avatar"
 	"school-money-posix/backend/internal/storage"
 )
+
+type UpdateProfileRequest struct {
+	FirstName string `json:"firstName" binding:"required"`
+	LastName  string `json:"lastName" binding:"required"`
+	Email     string `json:"email" binding:"required,email"`
+}
+
+func (r UpdateProfileRequest) toParams() (user.UpdateProfileParams, error) {
+	p := user.UpdateProfileParams{FirstName: strings.TrimSpace(r.FirstName), LastName: strings.TrimSpace(r.LastName), Email: r.Email}
+	if p.FirstName == "" || p.LastName == "" {
+		return p, errors.New("firstName and lastName must not be blank")
+	}
+	return p, nil
+}
 
 type UserResponse struct {
 	ID        int64      `json:"id"`
