@@ -77,6 +77,33 @@ func TestUpdateProfileOfMissingUser(t *testing.T) {
 	}
 }
 
+func TestSetPasswordHashChangesOnlyTheHash(t *testing.T) {
+	repo := user.NewUserRepository(dbtest.DB(t))
+	ann, ben := createUser(t, repo), createUser(t, repo)
+
+	if err := repo.SetPasswordHash(t.Context(), ann.ID, "new-hash"); err != nil {
+		t.Fatalf("SetPasswordHash: %v", err)
+	}
+
+	want := *ann
+	want.PasswordHash = "new-hash"
+	for _, u := range []model.User{want, *ben} {
+		got, err := repo.GetByID(t.Context(), u.ID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		assertUser(t, "GetByID after SetPasswordHash", got, u)
+	}
+}
+
+func TestSetPasswordHashOfMissingUser(t *testing.T) {
+	repo := user.NewUserRepository(dbtest.DB(t))
+
+	if err := repo.SetPasswordHash(t.Context(), 999, "new-hash"); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("SetPasswordHash on missing User error = %v, want %v", err, gorm.ErrRecordNotFound)
+	}
+}
+
 var users int
 
 func createUser(t *testing.T, repo user.UserRepository) *model.User {

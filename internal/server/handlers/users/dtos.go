@@ -24,6 +24,11 @@ func (r UpdateProfileRequest) toParams() (user.UpdateProfileParams, error) {
 	return p, nil
 }
 
+type ChangePasswordRequest struct {
+	CurrentPassword string `json:"currentPassword" binding:"required"`
+	NewPassword     string `json:"newPassword" binding:"required,min=8,max=72"`
+}
+
 type UserResponse struct {
 	ID        int64      `json:"id"`
 	FirstName string     `json:"firstName"`

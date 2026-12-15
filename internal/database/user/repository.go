@@ -15,6 +15,7 @@ type UserRepository interface {
 	SetRole(ctx context.Context, id int64, role model.Role) error
 	SetAvatarID(ctx context.Context, id int64, avatarID *string) (*string, error)
 	UpdateProfile(ctx context.Context, id int64, params UpdateProfileParams) (*model.User, error)
+	SetPasswordHash(ctx context.Context, id int64, passwordHash string) error
 }
 
 type userRepository struct {

@@ -29,11 +29,24 @@ const (
 	uploadURLPath   = "/user/me/avatar/upload-url"
 	uploadedPath    = "/user/me/avatar/uploaded"
 	avatarPath      = "/user/me/avatar"
+	passwordPath    = "/user/me/password"
 	testStorageURL  = "https://storage.test/"
 	stagedAvatarKey = "uploads/avatars/7"
+	currentPassword = "old-password"
 )
 
-var admin = model.User{ID: 7, FirstName: "Ada", LastName: "Admin", Email: "admin@example.com", Role: model.RoleAdmin}
+var (
+	currentPasswordHash = mustHashPassword(currentPassword)
+	admin               = model.User{ID: 7, FirstName: "Ada", LastName: "Admin", Email: "admin@example.com", PasswordHash: currentPasswordHash, Role: model.RoleAdmin}
+)
+
+func mustHashPassword(password string) string {
+	hash, err := util.HashPassword(password)
+	if err != nil {
+		panic(err)
+	}
+	return hash
+}
 
 type fakeUsers map[int64]*model.User
 
@@ -75,6 +88,15 @@ func (f fakeUsers) UpdateProfile(_ context.Context, id int64, params user.Update
 	u.FirstName, u.LastName, u.Email = params.FirstName, params.LastName, params.Email
 	c := *u
 	return &c, nil
+}
+
+func (f fakeUsers) SetPasswordHash(_ context.Context, id int64, passwordHash string) error {
+	u, ok := f[id]
+	if !ok {
+		return gorm.ErrRecordNotFound
+	}
+	u.PasswordHash = passwordHash
+	return nil
 }
 
 type fakeStore struct {
@@ -229,6 +251,68 @@ func TestUpdateProfileRejected(t *testing.T) {
 				t.Fatalf("user changed to %+v", got)
 			}
 		})
+	}
+}
+
+func TestChangePassword(t *testing.T) {
+	users := newUsers(nil)
+	expectStatus(t, serve(t, users, &fakeStore{}, http.MethodPut, passwordPath, passwordBody(currentPassword, "new-password"), admin.ID), http.StatusNoContent)
+
+	assertPassword(t, users[admin.ID].PasswordHash, "new-password", true)
+	assertPassword(t, users[admin.ID].PasswordHash, currentPassword, false)
+}
+
+func TestChangePasswordRejected(t *testing.T) {
+	valid := passwordBody(currentPassword, "new-password")
+
+	tests := map[string]struct {
+		body   string
+		userID int64
+		status int
+		error  string
+	}{
+		"wrong current password":          {passwordBody("wrong-password", "new-password"), admin.ID, http.StatusForbidden, "current password is incorrect"},
+		"missing current password":        {`{"newPassword":"new-password"}`, admin.ID, http.StatusBadRequest, ""},
+		"missing new password":            {`{"currentPassword":"old-password"}`, admin.ID, http.StatusBadRequest, ""},
+		"new password too short":          {passwordBody(currentPassword, "1234567"), admin.ID, http.StatusBadRequest, ""},
+		"new password over 72 characters": {passwordBody(currentPassword, strings.Repeat("a", 73)), admin.ID, http.StatusBadRequest, ""},
+		"new password over 72 bytes":      {passwordBody(currentPassword, strings.Repeat("ą", 37)), admin.ID, http.StatusBadRequest, "password must be at most 72 bytes"},
+		"invalid json":                    {`not json`, admin.ID, http.StatusBadRequest, ""},
+		"deleted user":                    {valid, 99, http.StatusNotFound, "user not found"},
+		"unauthorized":                    {valid, 0, http.StatusUnauthorized, ""},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			users := newUsers(nil)
+			got := decode[handlers.ErrorResponse](t, serve(t, users, &fakeStore{}, http.MethodPut, passwordPath, tt.body, tt.userID), tt.status)
+
+			if tt.error != "" && got.Error != tt.error {
+				t.Fatalf("error = %q, want %q", got.Error, tt.error)
+			}
+			if users[admin.ID].PasswordHash != currentPasswordHash {
+				t.Fatal("password hash changed")
+			}
+		})
+	}
+}
+
+func passwordBody(current, next string) string {
+	b, err := json.Marshal(ChangePasswordRequest{CurrentPassword: current, NewPassword: next})
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+func assertPassword(t *testing.T, hash, password string, want bool) {
+	t.Helper()
+	got, err := util.PasswordMatches(hash, password)
+	if err != nil {
+		t.Fatalf("PasswordMatches: %v", err)
+	}
+	if got != want {
+		t.Fatalf("password %q matches = %v, want %v", password, got, want)
 	}
 }
 

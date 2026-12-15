@@ -75,3 +75,14 @@ func (r *userRepository) UpdateProfile(ctx context.Context, id int64, params Upd
 	}
 	return &updated, nil
 }
+
+func (r *userRepository) SetPasswordHash(ctx context.Context, id int64, passwordHash string) error {
+	rows, err := gorm.G[model.User](r.db).Where("id = ?", id).Update(ctx, "password_hash", passwordHash)
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}

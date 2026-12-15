@@ -12,6 +12,7 @@ import (
 	"school-money-posix/backend/internal/server/handlers/avatar"
 	"school-money-posix/backend/internal/server/middleware"
 	"school-money-posix/backend/internal/storage"
+	"school-money-posix/backend/internal/util"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -26,6 +27,7 @@ type userStore interface {
 	GetByID(ctx context.Context, id int64) (*model.User, error)
 	SetAvatarID(ctx context.Context, id int64, avatarID *string) (*string, error)
 	UpdateProfile(ctx context.Context, id int64, params user.UpdateProfileParams) (*model.User, error)
+	SetPasswordHash(ctx context.Context, id int64, passwordHash string) error
 }
 
 type Handler struct {
@@ -41,6 +43,7 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g := r.Group(basePath)
 	g.GET("/me", h.Me)
 	g.PUT("/me", h.UpdateProfile)
+	g.PUT("/me/password", h.ChangePassword)
 	g.POST("/me/avatar/upload-url", h.RequestAvatarUpload)
 	g.POST("/me/avatar/uploaded", h.ConfirmAvatarUpload)
 	g.DELETE("/me/avatar", h.DeleteAvatar)
@@ -113,6 +116,61 @@ func (h *Handler) UpdateProfile(ctx *gin.Context) {
 	}
 
 	ctx.JSON(http.StatusOK, NewUserResponse(u, h.avatars.Store))
+}
+
+func (h *Handler) ChangePassword(ctx *gin.Context) {
+	userID, ok := middleware.UserID(ctx)
+	if !ok {
+		handlers.Error(ctx, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	var req ChangePasswordRequest
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		handlers.Error(ctx, http.StatusBadRequest, err.Error())
+		return
+	}
+	passwordHash, err := util.HashPassword(req.NewPassword)
+	if errors.Is(err, util.ErrPasswordTooLong) {
+		handlers.Error(ctx, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "hash password", err)
+		return
+	}
+
+	u, err := h.users.GetByID(ctx.Request.Context(), userID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		userNotFound(ctx)
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "get user", err)
+		return
+	}
+
+	match, err := util.PasswordMatches(u.PasswordHash, req.CurrentPassword)
+	if err != nil {
+		handlers.InternalError(ctx, "compare password", err)
+		return
+	}
+	if !match {
+		handlers.Error(ctx, http.StatusForbidden, "current password is incorrect")
+		return
+	}
+
+	err = h.users.SetPasswordHash(ctx.Request.Context(), userID, passwordHash)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		userNotFound(ctx)
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "set password", err)
+		return
+	}
+
+	ctx.Status(http.StatusNoContent)
 }
 
 // @Tags users
