@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"math/big"
+	"strings"
 )
 
 const (
@@ -12,7 +13,7 @@ const (
 	ibanCountryDigits = "2521"
 )
 
-var ibanAccountNumberSpace = big.NewInt(10_000_000_000_000_000) 
+var ibanAccountNumberSpace = big.NewInt(10_000_000_000_000_000)
 
 func NewIBAN() string {
 	n, err := rand.Int(rand.Reader, ibanAccountNumberSpace)
@@ -34,6 +35,14 @@ func ValidIBAN(s string) bool {
 		}
 	}
 	return ibanMod97(s[4:], s[2:4]) == 1
+}
+
+func NormalizeIBAN(s string) string {
+	return strings.ToUpper(strings.Join(strings.Fields(s), ""))
+}
+
+func IsLedgerIBAN(s string) bool {
+	return len(s) == ibanLength && s[4:12] == ibanBankCode
 }
 
 func ibanMod97(bban, checkDigits string) int {

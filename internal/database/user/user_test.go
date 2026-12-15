@@ -1,8 +1,10 @@
 package user_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 
 	"school-money-posix/backend/internal/database/dbtest"
@@ -104,6 +106,40 @@ func TestSetPasswordHashOfMissingUser(t *testing.T) {
 	}
 }
 
+func TestSetPayoutIBANReplacesThePreviousOne(t *testing.T) {
+	repo := user.NewUserRepository(dbtest.DB(t))
+	ann, ben := createUser(t, repo), createUser(t, repo)
+	if ann.PayoutIBAN != nil {
+		t.Fatalf("new User payout IBAN = %q, want none", *ann.PayoutIBAN)
+	}
+
+	want := *ann
+	for _, iban := range []string{"PL61109010140000071219812874", "PL27114020040000300201355387"} {
+		updated, err := repo.SetPayoutIBAN(t.Context(), ann.ID, iban)
+		if err != nil {
+			t.Fatalf("SetPayoutIBAN: %v", err)
+		}
+		want.PayoutIBAN = &iban
+		assertUser(t, "SetPayoutIBAN", updated, want)
+	}
+
+	for _, u := range []model.User{want, *ben} {
+		got, err := repo.GetByID(t.Context(), u.ID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		assertUser(t, "GetByID after SetPayoutIBAN", got, u)
+	}
+}
+
+func TestSetPayoutIBANOfMissingUser(t *testing.T) {
+	repo := user.NewUserRepository(dbtest.DB(t))
+
+	if _, err := repo.SetPayoutIBAN(t.Context(), 999, "PL61109010140000071219812874"); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("SetPayoutIBAN on missing User error = %v, want %v", err, gorm.ErrRecordNotFound)
+	}
+}
+
 var users int
 
 func createUser(t *testing.T, repo user.UserRepository) *model.User {
@@ -123,12 +159,9 @@ func createUser(t *testing.T, repo user.UserRepository) *model.User {
 
 func assertUser(t *testing.T, call string, got *model.User, want model.User) {
 	t.Helper()
-	g := *got
-	if (g.AvatarID == nil) != (want.AvatarID == nil) || (g.AvatarID != nil && *g.AvatarID != *want.AvatarID) {
-		t.Fatalf("%s avatar = %v, want %v", call, g.AvatarID, want.AvatarID)
-	}
-	g.AvatarID, want.AvatarID = nil, nil
-	if g != want {
-		t.Fatalf("%s = %+v, want %+v", call, g, want)
+	if !reflect.DeepEqual(*got, want) {
+		g, _ := json.Marshal(got)
+		w, _ := json.Marshal(want)
+		t.Fatalf("%s = %s, want %s", call, g, w)
 	}
 }

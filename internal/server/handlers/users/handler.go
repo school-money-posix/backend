@@ -28,6 +28,7 @@ type userStore interface {
 	SetAvatarID(ctx context.Context, id int64, avatarID *string) (*string, error)
 	UpdateProfile(ctx context.Context, id int64, params user.UpdateProfileParams) (*model.User, error)
 	SetPasswordHash(ctx context.Context, id int64, passwordHash string) error
+	SetPayoutIBAN(ctx context.Context, id int64, iban string) (*model.User, error)
 }
 
 type Handler struct {
@@ -44,6 +45,7 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g.GET("/me", h.Me)
 	g.PUT("/me", h.UpdateProfile)
 	g.PUT("/me/password", h.ChangePassword)
+	g.PUT("/me/payout-account", h.SetPayoutAccount)
 	g.POST("/me/avatar/upload-url", h.RequestAvatarUpload)
 	g.POST("/me/avatar/uploaded", h.ConfirmAvatarUpload)
 	g.DELETE("/me/avatar", h.DeleteAvatar)
@@ -171,6 +173,37 @@ func (h *Handler) ChangePassword(ctx *gin.Context) {
 	}
 
 	ctx.Status(http.StatusNoContent)
+}
+
+func (h *Handler) SetPayoutAccount(ctx *gin.Context) {
+	userID, ok := middleware.UserID(ctx)
+	if !ok {
+		handlers.Error(ctx, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	var req PayoutAccountRequest
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		handlers.Error(ctx, http.StatusBadRequest, err.Error())
+		return
+	}
+	iban, err := req.toIBAN()
+	if err != nil {
+		handlers.Error(ctx, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	u, err := h.users.SetPayoutIBAN(ctx.Request.Context(), userID, iban)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		userNotFound(ctx)
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "set payout iban", err)
+		return
+	}
+
+	ctx.JSON(http.StatusOK, NewUserResponse(u, h.avatars.Store))
 }
 
 // @Tags users

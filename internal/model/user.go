@@ -14,5 +14,6 @@ type User struct {
 	Email        string `gorm:"not null;uniqueIndex"`
 	PasswordHash string `gorm:"not null"`
 	AvatarID     *string
-	Role         Role `gorm:"type:varchar(16);not null;default:'user'"`
+	PayoutIBAN   *string `gorm:"type:varchar(28)"`
+	Role         Role    `gorm:"type:varchar(16);not null;default:'user'"`
 }

@@ -16,6 +16,7 @@ type UserRepository interface {
 	SetAvatarID(ctx context.Context, id int64, avatarID *string) (*string, error)
 	UpdateProfile(ctx context.Context, id int64, params UpdateProfileParams) (*model.User, error)
 	SetPasswordHash(ctx context.Context, id int64, passwordHash string) error
+	SetPayoutIBAN(ctx context.Context, id int64, iban string) (*model.User, error)
 }
 
 type userRepository struct {
