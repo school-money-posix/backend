@@ -31,6 +31,14 @@ Login and signup set an `access_token` cookie (short-lived) and a `refresh_token
 
 `PUT /user/me/payout-account` saves the bank account that external transfers from the wallet go to. It takes a Polish IBAN, with or without spaces, and stores it without them. An IBAN of a SchoolMoney account (bank code `99900000`) is rejected. The account can be replaced but not removed; `payoutIban` in the user response is `null` until one is saved.
 
+### Classes
+
+`POST /classes` creates a class from a name, a school and `requiresApproval`, and makes the current user its treasurer. `requiresApproval` must be sent even when it is `false`; it decides whether a child that joins with the code still waits for the treasurer's approval.
+
+Every class gets a 6-character access code that the treasurer passes to parents outside the app. Codes use digits and capital letters without the look-alikes `0`, `O`, `1`, `I` and `L`, are stored without a dash and returned as `K7P-3QX`. Only the treasurer sees `accessCode` and `accessCodeGeneratedAt`; for anyone else they are left out of the response. `POST /classes/{id}/access-code` gives the class a new code, and the old one stops working at once; a member who isn't the treasurer gets `403`.
+
+`GET /classes` lists the classes of the current user and `GET /classes/{id}` returns one of them; a class the user doesn't belong to returns `404`. For now a user belongs only to the classes they are treasurer of. Classes their children join will be added with class membership.
+
 ### Ledger
 
 Money is kept in accounts (`internal/database/ledger`). Amounts are whole grosze stored as `int64`, and every account has a fictional Polish IBAN. An account doesn't know who owns it: a wallet or a fundraiser stores its account ID.
