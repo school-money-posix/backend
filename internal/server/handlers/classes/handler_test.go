@@ -17,6 +17,7 @@ import (
 	"school-money-posix/backend/internal/util"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 const (
@@ -57,6 +58,36 @@ func (f *fakeClasses) Create(_ context.Context, treasurerID int64, c model.Class
 	c.AccessCodeGeneratedAt = generatedAt
 	f.classes[c.ID] = &c
 	return &c, nil
+}
+
+func (f *fakeClasses) add(name string, treasurer model.User) *model.Class {
+	c, _ := f.Create(context.Background(), treasurer.ID, model.Class{Name: name, School: "SP 12", RequiresApproval: true})
+	return c
+}
+
+func (f *fakeClasses) ListForUser(_ context.Context, userID int64) ([]model.Class, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	var out []model.Class
+	for id := int64(1); id <= f.nextID; id++ {
+		if c, ok := f.classes[id]; ok && c.TreasurerID == userID {
+			out = append(out, *c)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeClasses) GetForUser(_ context.Context, id, userID int64) (*model.Class, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	c, ok := f.classes[id]
+	if !ok || c.TreasurerID != userID {
+		return nil, gorm.ErrRecordNotFound
+	}
+	cp := *c
+	return &cp, nil
 }
 
 type fakeStore struct {
@@ -192,5 +223,76 @@ func TestClassResponseHidesAccessCodeFromOthers(t *testing.T) {
 	body, _ := json.Marshal(got)
 	if strings.Contains(string(body), "accessCode") {
 		t.Fatalf("JSON for non-treasurer = %s, want no accessCode fields", body)
+	}
+}
+
+func TestListClasses(t *testing.T) {
+	classes := newClasses()
+	classes.add("3B", anna)
+	classes.add("2A", piotr)
+	classes.add("1A", anna)
+
+	got := decode[[]map[string]any](t, serve(t, classes, http.MethodGet, classesPath, "", anna.ID), http.StatusOK)
+
+	if len(got) != 2 || got[0]["name"] != "3B" || got[1]["name"] != "1A" {
+		t.Fatalf("classes = %v, want 3B and 1A", got)
+	}
+	if got[0]["isTreasurer"] != true || got[0]["accessCode"] != "K7P-3QX" {
+		t.Fatalf("class = %v, want the treasurer view with the access code", got[0])
+	}
+}
+
+func TestListClassesEmpty(t *testing.T) {
+	rec := serve(t, newClasses(), http.MethodGet, classesPath, "", anna.ID)
+
+	if rec.Code != http.StatusOK || rec.Body.String() != "[]" {
+		t.Fatalf("response = %d %q, want 200 []", rec.Code, rec.Body.String())
+	}
+}
+
+func TestListClassesRejected(t *testing.T) {
+	decode[map[string]any](t, serve(t, newClasses(), http.MethodGet, classesPath, "", 0), http.StatusUnauthorized)
+
+	classes := newClasses()
+	classes.err = errors.New("db down")
+	decode[map[string]any](t, serve(t, classes, http.MethodGet, classesPath, "", anna.ID), http.StatusInternalServerError)
+}
+
+func TestGetClass(t *testing.T) {
+	classes := newClasses()
+	classes.add("3B", anna)
+
+	got := decode[map[string]any](t, serve(t, classes, http.MethodGet, classesPath+"/1", "", anna.ID), http.StatusOK)
+
+	want := map[string]any{
+		"id": 1.0, "name": "3B", "school": "SP 12", "requiresApproval": true, "isTreasurer": true,
+		"treasurer":  map[string]any{"id": 1.0, "firstName": "Anna", "lastName": "Kowalska", "avatarUrl": testStorageURL + "avatars/" + annaAvatar},
+		"accessCode": "K7P-3QX", "accessCodeGeneratedAt": "2026-09-03T10:15:00Z",
+	}
+	assertJSON(t, got, want)
+}
+
+func TestGetClassRejected(t *testing.T) {
+	tests := map[string]struct {
+		path   string
+		userID int64
+		err    error
+		status int
+	}{
+		"other user's class": {classesPath + "/1", piotr.ID, nil, http.StatusNotFound},
+		"missing class":      {classesPath + "/99", anna.ID, nil, http.StatusNotFound},
+		"id not a number":    {classesPath + "/abc", anna.ID, nil, http.StatusNotFound},
+		"unauthorized":       {classesPath + "/1", 0, nil, http.StatusUnauthorized},
+		"store fails":        {classesPath + "/1", anna.ID, errors.New("db down"), http.StatusInternalServerError},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			classes := newClasses()
+			classes.add("3B", anna)
+			classes.err = tt.err
+
+			decode[map[string]any](t, serve(t, classes, http.MethodGet, tt.path, "", tt.userID), tt.status)
+		})
 	}
 }

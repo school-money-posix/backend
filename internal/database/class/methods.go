@@ -38,3 +38,15 @@ func (r *classRepository) get(ctx context.Context, id int64) (*model.Class, erro
 	}
 	return &c, nil
 }
+
+func (r *classRepository) ListForUser(ctx context.Context, userID int64) ([]model.Class, error) {
+	return gorm.G[model.Class](r.db).Preload("Treasurer", nil).Where("treasurer_id = ?", userID).Order("id").Find(ctx)
+}
+
+func (r *classRepository) GetForUser(ctx context.Context, id, userID int64) (*model.Class, error) {
+	c, err := gorm.G[model.Class](r.db).Preload("Treasurer", nil).Where("id = ? AND treasurer_id = ?", id, userID).First(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}

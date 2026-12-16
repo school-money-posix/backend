@@ -92,6 +92,49 @@ func TestCreateWithUnknownTreasurerLeavesNoClass(t *testing.T) {
 	}
 }
 
+func TestUserSeesOnlyOwnClasses(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := class.NewClassRepository(db)
+	alice, bob := createUser(t, db), createUser(t, db)
+	first := createClass(t, repo, alice, "3B")
+	other := createClass(t, repo, bob, "2A")
+	second := createClass(t, repo, alice, "1A")
+
+	list, err := repo.ListForUser(t.Context(), alice)
+	if err != nil {
+		t.Fatalf("ListForUser: %v", err)
+	}
+	if len(list) != 2 || list[0].ID != first || list[1].ID != second {
+		t.Fatalf("ListForUser = %+v, want Classes %d and %d", list, first, second)
+	}
+	if list[0].Treasurer.ID != alice {
+		t.Fatalf("ListForUser Treasurer = %+v, want User %d loaded", list[0].Treasurer, alice)
+	}
+
+	got, err := repo.GetForUser(t.Context(), first, alice)
+	if err != nil {
+		t.Fatalf("GetForUser: %v", err)
+	}
+	if got.ID != first || got.Name != "3B" || got.Treasurer.ID != alice {
+		t.Fatalf("GetForUser = %+v, want Class %d with Treasurer %d", got, first, alice)
+	}
+
+	for _, id := range []int64{other, 999} {
+		if _, err := repo.GetForUser(t.Context(), id, alice); !errors.Is(err, gorm.ErrRecordNotFound) {
+			t.Fatalf("GetForUser(%d) error = %v, want %v", id, err, gorm.ErrRecordNotFound)
+		}
+	}
+}
+
+func TestListForUserWithoutClasses(t *testing.T) {
+	db := dbtest.DB(t)
+
+	list, err := class.NewClassRepository(db).ListForUser(t.Context(), createUser(t, db))
+	if err != nil || len(list) != 0 {
+		t.Fatalf("ListForUser = %+v, %v, want no Classes", list, err)
+	}
+}
+
 var users int
 
 func createUser(t *testing.T, db *gorm.DB) int64 {
@@ -102,6 +145,15 @@ func createUser(t *testing.T, db *gorm.DB) int64 {
 		t.Fatalf("create user: %v", err)
 	}
 	return u.ID
+}
+
+func createClass(t *testing.T, repo class.ClassRepository, treasurer int64, name string) int64 {
+	t.Helper()
+	c, err := repo.Create(t.Context(), treasurer, newClass(name, true))
+	if err != nil {
+		t.Fatalf("create class: %v", err)
+	}
+	return c.ID
 }
 
 func newClass(name string, requiresApproval bool) model.Class {

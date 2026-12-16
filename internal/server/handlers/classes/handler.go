@@ -2,7 +2,9 @@ package classes
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strconv"
 
 	"school-money-posix/backend/internal/model"
 	"school-money-posix/backend/internal/server/handlers"
@@ -10,12 +12,15 @@ import (
 	"school-money-posix/backend/internal/storage"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 const basePath = "/classes"
 
 type classStore interface {
 	Create(ctx context.Context, treasurerID int64, c model.Class) (*model.Class, error)
+	ListForUser(ctx context.Context, userID int64) ([]model.Class, error)
+	GetForUser(ctx context.Context, id, userID int64) (*model.Class, error)
 }
 
 type Handler struct {
@@ -29,7 +34,9 @@ func NewHandler(classes classStore, store storage.Storage) *Handler {
 
 func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g := r.Group(basePath)
+	g.GET("", h.List)
 	g.POST("", h.Create)
+	g.GET("/:id", h.Get)
 }
 
 func (h *Handler) Create(ctx *gin.Context) {
@@ -57,4 +64,62 @@ func (h *Handler) Create(ctx *gin.Context) {
 	}
 
 	ctx.JSON(http.StatusCreated, NewClassResponse(created, userID, h.store))
+}
+
+func (h *Handler) List(ctx *gin.Context) {
+	userID, ok := middleware.UserID(ctx)
+	if !ok {
+		handlers.Error(ctx, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	list, err := h.classes.ListForUser(ctx.Request.Context(), userID)
+	if err != nil {
+		handlers.InternalError(ctx, "list classes", err)
+		return
+	}
+
+	resp := make([]ClassResponse, 0, len(list))
+	for i := range list {
+		resp = append(resp, NewClassResponse(&list[i], userID, h.store))
+	}
+	ctx.JSON(http.StatusOK, resp)
+}
+
+func (h *Handler) Get(ctx *gin.Context) {
+	c, userID, ok := h.classOfCurrentUser(ctx)
+	if !ok {
+		return
+	}
+
+	ctx.JSON(http.StatusOK, NewClassResponse(c, userID, h.store))
+}
+
+func (h *Handler) classOfCurrentUser(ctx *gin.Context) (*model.Class, int64, bool) {
+	userID, ok := middleware.UserID(ctx)
+	if !ok {
+		handlers.Error(ctx, http.StatusUnauthorized, "unauthorized")
+		return nil, 0, false
+	}
+
+	id, err := strconv.ParseInt(ctx.Param("id"), 10, 64)
+	if err != nil {
+		classNotFound(ctx)
+		return nil, 0, false
+	}
+
+	c, err := h.classes.GetForUser(ctx.Request.Context(), id, userID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		classNotFound(ctx)
+		return nil, 0, false
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "get class", err)
+		return nil, 0, false
+	}
+	return c, userID, true
+}
+
+func classNotFound(ctx *gin.Context) {
+	handlers.Error(ctx, http.StatusNotFound, "class not found")
 }
