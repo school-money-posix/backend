@@ -47,3 +47,45 @@ func TestValidIBAN(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeIBAN(t *testing.T) {
+	const want = "PL61109010140000071219812874"
+
+	tests := []struct {
+		name string
+		iban string
+	}{
+		{"compact", want},
+		{"grouped by four", "PL61 1090 1014 0000 0712 1981 2874"},
+		{"lowercase country", "pl61109010140000071219812874"},
+		{"surrounding spaces", "  PL61109010140000071219812874\n"},
+		{"tabs and non-breaking spaces", "PL61\t1090 1014 0000 0712 1981 2874"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := NormalizeIBAN(tt.iban); got != want {
+				t.Errorf("NormalizeIBAN(%q) = %q, want %q", tt.iban, got, want)
+			}
+		})
+	}
+}
+
+func TestIsLedgerIBAN(t *testing.T) {
+	tests := []struct {
+		name string
+		iban string
+		want bool
+	}{
+		{"generated", NewIBAN(), true},
+		{"other bank", "PL61109010140000071219812874", false},
+		{"other country", "DE89370400440532013000", false},
+		{"empty", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := IsLedgerIBAN(tt.iban); got != tt.want {
+				t.Errorf("IsLedgerIBAN(%q) = %v, want %v", tt.iban, got, tt.want)
+			}
+		})
+	}
+}

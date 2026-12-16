@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"school-money-posix/backend/internal/database/user"
 	"school-money-posix/backend/internal/model"
 	"school-money-posix/backend/internal/server/cookies"
 	"school-money-posix/backend/internal/server/handlers"
@@ -24,15 +25,29 @@ import (
 )
 
 const (
-	mePath          = "/user/me"
-	uploadURLPath   = "/user/me/avatar/upload-url"
-	uploadedPath    = "/user/me/avatar/uploaded"
-	avatarPath      = "/user/me/avatar"
-	testStorageURL  = "https://storage.test/"
-	stagedAvatarKey = "uploads/avatars/7"
+	mePath            = "/user/me"
+	uploadURLPath     = "/user/me/avatar/upload-url"
+	uploadedPath      = "/user/me/avatar/uploaded"
+	avatarPath        = "/user/me/avatar"
+	passwordPath      = "/user/me/password"
+	payoutAccountPath = "/user/me/payout-account"
+	testStorageURL    = "https://storage.test/"
+	stagedAvatarKey   = "uploads/avatars/7"
+	currentPassword   = "old-password"
 )
 
-var admin = model.User{ID: 7, FirstName: "Ada", LastName: "Admin", Email: "admin@example.com", Role: model.RoleAdmin}
+var (
+	currentPasswordHash = mustHashPassword(currentPassword)
+	admin               = model.User{ID: 7, FirstName: "Ada", LastName: "Admin", Email: "admin@example.com", PasswordHash: currentPasswordHash, Role: model.RoleAdmin}
+)
+
+func mustHashPassword(password string) string {
+	hash, err := util.HashPassword(password)
+	if err != nil {
+		panic(err)
+	}
+	return hash
+}
 
 type fakeUsers map[int64]*model.User
 
@@ -59,6 +74,40 @@ func (f fakeUsers) SetAvatarID(_ context.Context, id int64, avatarID *string) (*
 	old := u.AvatarID
 	u.AvatarID = avatarID
 	return old, nil
+}
+
+func (f fakeUsers) UpdateProfile(_ context.Context, id int64, params user.UpdateProfileParams) (*model.User, error) {
+	u, ok := f[id]
+	if !ok {
+		return nil, gorm.ErrRecordNotFound
+	}
+	for _, other := range f {
+		if other.ID != id && other.Email == params.Email {
+			return nil, gorm.ErrDuplicatedKey
+		}
+	}
+	u.FirstName, u.LastName, u.Email = params.FirstName, params.LastName, params.Email
+	c := *u
+	return &c, nil
+}
+
+func (f fakeUsers) SetPasswordHash(_ context.Context, id int64, passwordHash string) error {
+	u, ok := f[id]
+	if !ok {
+		return gorm.ErrRecordNotFound
+	}
+	u.PasswordHash = passwordHash
+	return nil
+}
+
+func (f fakeUsers) SetPayoutIBAN(_ context.Context, id int64, iban string) (*model.User, error) {
+	u, ok := f[id]
+	if !ok {
+		return nil, gorm.ErrRecordNotFound
+	}
+	u.PayoutIBAN = &iban
+	c := *u
+	return &c, nil
 }
 
 type fakeStore struct {
@@ -163,6 +212,168 @@ func TestMeDeletedUser(t *testing.T) {
 
 	if want := "user not found"; got.Error != want {
 		t.Fatalf("error = %q, want %q", got.Error, want)
+	}
+}
+
+func TestUpdateProfile(t *testing.T) {
+	users, store := newUsers(nil), &fakeStore{}
+	body := `{"firstName":" Anna ","lastName":"Kowalska ","email":"anna.k@example.com"}`
+	got := decode[UserResponse](t, serve(t, users, store, http.MethodPut, mePath, body, admin.ID), http.StatusOK)
+
+	want := UserResponse{ID: admin.ID, FirstName: "Anna", LastName: "Kowalska", Email: "anna.k@example.com", Role: model.RoleAdmin}
+	if got != want {
+		t.Fatalf("body = %+v, want %+v", got, want)
+	}
+	if got := decode[UserResponse](t, serve(t, users, store, http.MethodGet, mePath, "", admin.ID), http.StatusOK); got != want {
+		t.Fatalf("me after update = %+v, want %+v", got, want)
+	}
+}
+
+func TestUpdateProfileRejected(t *testing.T) {
+	ben := model.User{ID: 8, FirstName: "Ben", LastName: "Nowak", Email: "ben@example.com", Role: model.RoleUser}
+	valid := `{"firstName":"Anna","lastName":"Kowalska","email":"anna.k@example.com"}`
+
+	tests := map[string]struct {
+		body   string
+		userID int64
+		status int
+		error  string
+	}{
+		"blank first name":  {`{"firstName":" ","lastName":"Kowalska","email":"anna.k@example.com"}`, admin.ID, http.StatusBadRequest, "firstName and lastName must not be blank"},
+		"missing last name": {`{"firstName":"Anna","email":"anna.k@example.com"}`, admin.ID, http.StatusBadRequest, ""},
+		"missing email":     {`{"firstName":"Anna","lastName":"Kowalska"}`, admin.ID, http.StatusBadRequest, ""},
+		"invalid email":     {`{"firstName":"Anna","lastName":"Kowalska","email":"anna.k"}`, admin.ID, http.StatusBadRequest, ""},
+		"invalid json":      {`not json`, admin.ID, http.StatusBadRequest, ""},
+		"email taken":       {`{"firstName":"Anna","lastName":"Kowalska","email":"ben@example.com"}`, admin.ID, http.StatusConflict, "email already taken"},
+		"deleted user":      {valid, 99, http.StatusNotFound, "user not found"},
+		"unauthorized":      {valid, 0, http.StatusUnauthorized, ""},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			users, other := newUsers(nil), ben
+			users[ben.ID] = &other
+			got := decode[handlers.ErrorResponse](t, serve(t, users, &fakeStore{}, http.MethodPut, mePath, tt.body, tt.userID), tt.status)
+
+			if tt.error != "" && got.Error != tt.error {
+				t.Fatalf("error = %q, want %q", got.Error, tt.error)
+			}
+			if got := *users[admin.ID]; got != admin {
+				t.Fatalf("user changed to %+v", got)
+			}
+		})
+	}
+}
+
+func TestChangePassword(t *testing.T) {
+	users := newUsers(nil)
+	expectStatus(t, serve(t, users, &fakeStore{}, http.MethodPut, passwordPath, passwordBody(currentPassword, "new-password"), admin.ID), http.StatusNoContent)
+
+	assertPassword(t, users[admin.ID].PasswordHash, "new-password", true)
+	assertPassword(t, users[admin.ID].PasswordHash, currentPassword, false)
+}
+
+func TestChangePasswordRejected(t *testing.T) {
+	valid := passwordBody(currentPassword, "new-password")
+
+	tests := map[string]struct {
+		body   string
+		userID int64
+		status int
+		error  string
+	}{
+		"wrong current password":          {passwordBody("wrong-password", "new-password"), admin.ID, http.StatusForbidden, "current password is incorrect"},
+		"missing current password":        {`{"newPassword":"new-password"}`, admin.ID, http.StatusBadRequest, ""},
+		"missing new password":            {`{"currentPassword":"old-password"}`, admin.ID, http.StatusBadRequest, ""},
+		"new password too short":          {passwordBody(currentPassword, "1234567"), admin.ID, http.StatusBadRequest, ""},
+		"new password over 72 characters": {passwordBody(currentPassword, strings.Repeat("a", 73)), admin.ID, http.StatusBadRequest, ""},
+		"new password over 72 bytes":      {passwordBody(currentPassword, strings.Repeat("ą", 37)), admin.ID, http.StatusBadRequest, "password must be at most 72 bytes"},
+		"invalid json":                    {`not json`, admin.ID, http.StatusBadRequest, ""},
+		"deleted user":                    {valid, 99, http.StatusNotFound, "user not found"},
+		"unauthorized":                    {valid, 0, http.StatusUnauthorized, ""},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			users := newUsers(nil)
+			got := decode[handlers.ErrorResponse](t, serve(t, users, &fakeStore{}, http.MethodPut, passwordPath, tt.body, tt.userID), tt.status)
+
+			if tt.error != "" && got.Error != tt.error {
+				t.Fatalf("error = %q, want %q", got.Error, tt.error)
+			}
+			if users[admin.ID].PasswordHash != currentPasswordHash {
+				t.Fatal("password hash changed")
+			}
+		})
+	}
+}
+
+func passwordBody(current, next string) string {
+	b, err := json.Marshal(ChangePasswordRequest{CurrentPassword: current, NewPassword: next})
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+func assertPassword(t *testing.T, hash, password string, want bool) {
+	t.Helper()
+	got, err := util.PasswordMatches(hash, password)
+	if err != nil {
+		t.Fatalf("PasswordMatches: %v", err)
+	}
+	if got != want {
+		t.Fatalf("password %q matches = %v, want %v", password, got, want)
+	}
+}
+
+func TestSetPayoutAccount(t *testing.T) {
+	users, store := newUsers(nil), &fakeStore{}
+	put := serve(t, users, store, http.MethodPut, payoutAccountPath, `{"iban":"pl61 1090 1014 0000 0712 1981 2874"}`, admin.ID)
+	me := serve(t, users, store, http.MethodGet, mePath, "", admin.ID)
+
+	want := map[string]any{
+		"id": 7.0, "firstName": "Ada", "lastName": "Admin", "email": "admin@example.com",
+		"avatarUrl": nil, "payoutIban": "PL61109010140000071219812874", "role": "admin",
+	}
+	for name, rec := range map[string]*httptest.ResponseRecorder{"put": put, "me": me} {
+		if got := decode[map[string]any](t, rec, http.StatusOK); !maps.Equal(got, want) {
+			t.Fatalf("%s body = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestSetPayoutAccountRejected(t *testing.T) {
+	valid := `{"iban":"PL61109010140000071219812874"}`
+
+	tests := map[string]struct {
+		body   string
+		userID int64
+		status int
+		error  string
+	}{
+		"wrong checksum":      {`{"iban":"PL61109010140000071219812875"}`, admin.ID, http.StatusBadRequest, "iban must be a valid Polish IBAN"},
+		"other country":       {`{"iban":"DE89370400440532013000"}`, admin.ID, http.StatusBadRequest, "iban must be a valid Polish IBAN"},
+		"only spaces":         {`{"iban":"   "}`, admin.ID, http.StatusBadRequest, "iban must be a valid Polish IBAN"},
+		"SchoolMoney account": {`{"iban":"` + util.NewIBAN() + `"}`, admin.ID, http.StatusBadRequest, "iban must not be a SchoolMoney account"},
+		"missing iban":        {`{}`, admin.ID, http.StatusBadRequest, ""},
+		"invalid json":        {`not json`, admin.ID, http.StatusBadRequest, ""},
+		"deleted user":        {valid, 99, http.StatusNotFound, "user not found"},
+		"unauthorized":        {valid, 0, http.StatusUnauthorized, ""},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			users := newUsers(nil)
+			got := decode[handlers.ErrorResponse](t, serve(t, users, &fakeStore{}, http.MethodPut, payoutAccountPath, tt.body, tt.userID), tt.status)
+
+			if tt.error != "" && got.Error != tt.error {
+				t.Fatalf("error = %q, want %q", got.Error, tt.error)
+			}
+			if iban := users[admin.ID].PayoutIBAN; iban != nil {
+				t.Fatalf("payout iban = %q, want none", *iban)
+			}
+		})
 	}
 }
 

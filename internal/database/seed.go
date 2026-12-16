@@ -9,8 +9,8 @@ import (
 	"school-money-posix/backend/internal/config"
 	"school-money-posix/backend/internal/database/user"
 	"school-money-posix/backend/internal/model"
+	"school-money-posix/backend/internal/util"
 
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
 
@@ -30,7 +30,7 @@ func EnsureAdmin(ctx context.Context, users user.UserRepository, cfg config.Admi
 		return fmt.Errorf("get admin by email: %w", err)
 	}
 
-	passwordHash, err := bcrypt.GenerateFromPassword([]byte(cfg.Password), bcrypt.DefaultCost)
+	passwordHash, err := util.HashPassword(cfg.Password)
 	if err != nil {
 		return fmt.Errorf("hash admin password: %w", err)
 	}
@@ -39,7 +39,7 @@ func EnsureAdmin(ctx context.Context, users user.UserRepository, cfg config.Admi
 		FirstName:    cfg.FirstName,
 		LastName:     cfg.LastName,
 		Email:        cfg.Email,
-		PasswordHash: string(passwordHash),
+		PasswordHash: passwordHash,
 		Role:         model.RoleAdmin,
 	})
 	if err != nil {

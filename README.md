@@ -17,11 +17,19 @@ SeaweedFS starts with two buckets: `uploads` is private and its objects expire 1
 
 ### Admin account
 
-On startup the server makes sure the account from the `admin` section of `config/config.local.yaml` exists and has the `admin` role. The startup fails if that section is missing or incomplete. The password is only used when the account is first created; changing it in the config later has no effect.
+On startup the server makes sure the account from the `admin` section of `config/config.local.yaml` exists and has the `admin` role. The startup fails if that section is missing or incomplete. The password is only used when the account is first created; changing it in the config later has no effect. The account is found by its e-mail, so if the admin changes their e-mail in the profile, the next startup creates a second admin account with the e-mail from the config.
 
 ### Authentication
 
-Login and signup set an `access_token` cookie (short-lived) and a `refresh_token` cookie. Protected endpoints such as `GET /me` return `401` when the access token is missing or expired; call `POST /auth/refresh` and retry.
+Login and signup set an `access_token` cookie (short-lived) and a `refresh_token` cookie. Protected endpoints such as `GET /user/me` return `401` when the access token is missing or expired; call `POST /auth/refresh` and retry.
+
+### Profile
+
+`PUT /user/me` changes the first name, last name and e-mail. The new e-mail takes effect at once, with no confirmation e-mail; if another account already uses it, the request returns `409`. The avatar has its own endpoints under `/user/me/avatar`.
+
+`PUT /user/me/password` takes the current password and the new one. A new password has 8 to 72 characters and at most 72 bytes, which is bcrypt's limit and the same rule as at signup. A wrong current password returns `403`, not `401`, so the frontend doesn't mistake it for an expired token and refresh. Other sessions stay logged in after the change.
+
+`PUT /user/me/payout-account` saves the bank account that external transfers from the wallet go to. It takes a Polish IBAN, with or without spaces, and stores it without them. An IBAN of a SchoolMoney account (bank code `99900000`) is rejected. The account can be replaced but not removed; `payoutIban` in the user response is `null` until one is saved.
 
 ### Ledger
 

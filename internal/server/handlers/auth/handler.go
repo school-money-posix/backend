@@ -17,7 +17,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
 
@@ -61,9 +60,9 @@ func (h *Handler) Signup(ctx *gin.Context) {
 		return
 	}
 
-	passwordHash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
-	if errors.Is(err, bcrypt.ErrPasswordTooLong) {
-		handlers.Error(ctx, http.StatusBadRequest, "password must be at most 72 bytes")
+	passwordHash, err := util.HashPassword(req.Password)
+	if errors.Is(err, util.ErrPasswordTooLong) {
+		handlers.Error(ctx, http.StatusBadRequest, err.Error())
 		return
 	}
 	if err != nil {
@@ -75,7 +74,7 @@ func (h *Handler) Signup(ctx *gin.Context) {
 		FirstName:    req.FirstName,
 		LastName:     req.LastName,
 		Email:        req.Email,
-		PasswordHash: string(passwordHash),
+		PasswordHash: passwordHash,
 	})
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
 		handlers.Error(ctx, http.StatusConflict, "email already taken")
@@ -116,13 +115,13 @@ func (h *Handler) Login(ctx *gin.Context) {
 		return
 	}
 
-	err = bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password))
-	if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
-		handlers.Error(ctx, http.StatusUnauthorized, "invalid email or password")
-		return
-	}
+	match, err := util.PasswordMatches(u.PasswordHash, req.Password)
 	if err != nil {
 		handlers.InternalError(ctx, "compare password", err)
+		return
+	}
+	if !match {
+		handlers.Error(ctx, http.StatusUnauthorized, "invalid email or password")
 		return
 	}
 
