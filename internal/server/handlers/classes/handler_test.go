@@ -26,17 +26,21 @@ const (
 )
 
 var (
-	annaAvatar  = "anna-avatar"
-	anna        = model.User{ID: 1, FirstName: "Anna", LastName: "Kowalska", Email: "anna@example.com", AvatarID: &annaAvatar}
-	piotr       = model.User{ID: 2, FirstName: "Piotr", LastName: "Nowak", Email: "piotr@example.com"}
-	generatedAt = time.Date(2026, 9, 3, 10, 15, 0, 0, time.UTC)
+	annaAvatar    = "anna-avatar"
+	anna          = model.User{ID: 1, FirstName: "Anna", LastName: "Kowalska", Email: "anna@example.com", AvatarID: &annaAvatar}
+	piotr         = model.User{ID: 2, FirstName: "Piotr", LastName: "Nowak", Email: "piotr@example.com"}
+	marek         = model.User{ID: 3, FirstName: "Marek", LastName: "Wójcik", Email: "marek@example.com"}
+	generatedAt   = time.Date(2026, 9, 3, 10, 15, 0, 0, time.UTC)
+	regeneratedAt = time.Date(2026, 12, 16, 8, 0, 0, 0, time.UTC)
 )
 
 type fakeClasses struct {
-	err     error
-	users   map[int64]model.User
-	classes map[int64]*model.Class
-	nextID  int64
+	err           error
+	regenerateErr error
+	members       map[int64]bool
+	users         map[int64]model.User
+	classes       map[int64]*model.Class
+	nextID        int64
 }
 
 func newClasses() *fakeClasses {
@@ -83,10 +87,25 @@ func (f *fakeClasses) GetForUser(_ context.Context, id, userID int64) (*model.Cl
 		return nil, f.err
 	}
 	c, ok := f.classes[id]
-	if !ok || c.TreasurerID != userID {
+	if !ok || (c.TreasurerID != userID && !f.members[userID]) {
 		return nil, gorm.ErrRecordNotFound
 	}
 	cp := *c
+	return &cp, nil
+}
+
+func (f *fakeClasses) RegenerateAccessCode(_ context.Context, id int64) (*model.Class, error) {
+	if f.regenerateErr != nil {
+		return nil, f.regenerateErr
+	}
+	c, ok := f.classes[id]
+	if !ok {
+		return nil, gorm.ErrRecordNotFound
+	}
+	c.AccessCode = "N3W4CD"
+	c.AccessCodeGeneratedAt = regeneratedAt
+	cp := *c
+	cp.Treasurer = model.User{}
 	return &cp, nil
 }
 
@@ -293,6 +312,52 @@ func TestGetClassRejected(t *testing.T) {
 			classes.err = tt.err
 
 			decode[map[string]any](t, serve(t, classes, http.MethodGet, tt.path, "", tt.userID), tt.status)
+		})
+	}
+}
+
+func TestRegenerateAccessCode(t *testing.T) {
+	classes := newClasses()
+	classes.add("3B", anna)
+
+	got := decode[map[string]any](t, serve(t, classes, http.MethodPost, classesPath+"/1/access-code", "", anna.ID), http.StatusOK)
+
+	want := map[string]any{
+		"id": 1.0, "name": "3B", "school": "SP 12", "requiresApproval": true, "isTreasurer": true,
+		"treasurer":  map[string]any{"id": 1.0, "firstName": "Anna", "lastName": "Kowalska", "avatarUrl": testStorageURL + "avatars/" + annaAvatar},
+		"accessCode": "N3W-4CD", "accessCodeGeneratedAt": "2026-12-16T08:00:00Z",
+	}
+	assertJSON(t, got, want)
+}
+
+func TestRegenerateAccessCodeRejected(t *testing.T) {
+	tests := map[string]struct {
+		path          string
+		userID        int64
+		regenerateErr error
+		status        int
+	}{
+		"member who is not the treasurer": {classesPath + "/1/access-code", piotr.ID, nil, http.StatusForbidden},
+		"other user's class":              {classesPath + "/1/access-code", marek.ID, nil, http.StatusNotFound},
+		"missing class":                   {classesPath + "/99/access-code", anna.ID, nil, http.StatusNotFound},
+		"id not a number":                 {classesPath + "/abc/access-code", anna.ID, nil, http.StatusNotFound},
+		"class gone meanwhile":            {classesPath + "/1/access-code", anna.ID, gorm.ErrRecordNotFound, http.StatusNotFound},
+		"store fails":                     {classesPath + "/1/access-code", anna.ID, errors.New("db down"), http.StatusInternalServerError},
+		"unauthorized":                    {classesPath + "/1/access-code", 0, nil, http.StatusUnauthorized},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			classes := newClasses()
+			classes.add("3B", anna)
+			classes.members = map[int64]bool{piotr.ID: true}
+			classes.regenerateErr = tt.regenerateErr
+
+			decode[map[string]any](t, serve(t, classes, http.MethodPost, tt.path, "", tt.userID), tt.status)
+
+			if code := classes.classes[1].AccessCode; code != "K7P3QX" {
+				t.Fatalf("access code = %q, want unchanged K7P3QX", code)
+			}
 		})
 	}
 }

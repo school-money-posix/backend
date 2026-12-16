@@ -21,6 +21,7 @@ type classStore interface {
 	Create(ctx context.Context, treasurerID int64, c model.Class) (*model.Class, error)
 	ListForUser(ctx context.Context, userID int64) ([]model.Class, error)
 	GetForUser(ctx context.Context, id, userID int64) (*model.Class, error)
+	RegenerateAccessCode(ctx context.Context, id int64) (*model.Class, error)
 }
 
 type Handler struct {
@@ -37,6 +38,7 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g.GET("", h.List)
 	g.POST("", h.Create)
 	g.GET("/:id", h.Get)
+	g.POST("/:id/access-code", h.RegenerateAccessCode)
 }
 
 func (h *Handler) Create(ctx *gin.Context) {
@@ -91,6 +93,30 @@ func (h *Handler) Get(ctx *gin.Context) {
 	if !ok {
 		return
 	}
+
+	ctx.JSON(http.StatusOK, NewClassResponse(c, userID, h.store))
+}
+
+func (h *Handler) RegenerateAccessCode(ctx *gin.Context) {
+	c, userID, ok := h.classOfCurrentUser(ctx)
+	if !ok {
+		return
+	}
+	if c.TreasurerID != userID {
+		handlers.Error(ctx, http.StatusForbidden, "only the treasurer can change the access code")
+		return
+	}
+
+	updated, err := h.classes.RegenerateAccessCode(ctx.Request.Context(), c.ID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		classNotFound(ctx)
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "regenerate access code", err)
+		return
+	}
+	c.AccessCode, c.AccessCodeGeneratedAt = updated.AccessCode, updated.AccessCodeGeneratedAt
 
 	ctx.JSON(http.StatusOK, NewClassResponse(c, userID, h.store))
 }

@@ -135,6 +135,75 @@ func TestListForUserWithoutClasses(t *testing.T) {
 	}
 }
 
+func TestRegenerateAccessCodeReplacesTheOldOne(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := class.NewWithAccessCodes(db, "AAAAAA", "BBBBBB")
+	created, err := repo.Create(t.Context(), createUser(t, db), newClass("3B", true))
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	updated, err := repo.RegenerateAccessCode(t.Context(), created.ID)
+	if err != nil {
+		t.Fatalf("RegenerateAccessCode: %v", err)
+	}
+	if updated.ID != created.ID || updated.AccessCode != "BBBBBB" || !updated.AccessCodeGeneratedAt.After(created.AccessCodeGeneratedAt) {
+		t.Fatalf("RegenerateAccessCode = %+v, want Class %d with code BBBBBB generated after %v", updated, created.ID, created.AccessCodeGeneratedAt)
+	}
+	if updated.Name != "3B" || updated.TreasurerID != created.TreasurerID {
+		t.Fatalf("RegenerateAccessCode = %+v, want the other fields unchanged", updated)
+	}
+	if n := countWhere(t, db, "classes", "access_code = ?", "AAAAAA"); n != 0 {
+		t.Fatalf("classes with the old code = %d, want 0", n)
+	}
+}
+
+func TestRegenerateAccessCodeRetriesTakenCode(t *testing.T) {
+	db := dbtest.DB(t)
+	treasurer := createUser(t, db)
+	if _, err := class.NewWithAccessCodes(db, "AAAAAA").Create(t.Context(), treasurer, newClass("3A", true)); err != nil {
+		t.Fatalf("create class with taken code: %v", err)
+	}
+	second, err := class.NewWithAccessCodes(db, "BBBBBB").Create(t.Context(), treasurer, newClass("3B", true))
+	if err != nil {
+		t.Fatalf("create second class: %v", err)
+	}
+
+	updated, err := class.NewWithAccessCodes(db, "AAAAAA", "CCCCCC").RegenerateAccessCode(t.Context(), second.ID)
+	if err != nil {
+		t.Fatalf("RegenerateAccessCode: %v", err)
+	}
+	if updated.AccessCode != "CCCCCC" {
+		t.Fatalf("RegenerateAccessCode code = %q, want %q", updated.AccessCode, "CCCCCC")
+	}
+}
+
+func TestRegenerateAccessCodeGivesUpAfterRepeatedCollisions(t *testing.T) {
+	db := dbtest.DB(t)
+	treasurer := createUser(t, db)
+	if _, err := class.NewWithAccessCodes(db, "AAAAAA").Create(t.Context(), treasurer, newClass("3A", true)); err != nil {
+		t.Fatalf("create class with taken code: %v", err)
+	}
+	second, err := class.NewWithAccessCodes(db, "BBBBBB").Create(t.Context(), treasurer, newClass("3B", true))
+	if err != nil {
+		t.Fatalf("create second class: %v", err)
+	}
+
+	if _, err := class.NewWithAccessCodes(db, "AAAAAA").RegenerateAccessCode(t.Context(), second.ID); err == nil {
+		t.Fatal("RegenerateAccessCode succeeded with only taken access codes available")
+	}
+	if n := countWhere(t, db, "classes", "id = ? AND access_code = ?", second.ID, "BBBBBB"); n != 1 {
+		t.Fatalf("second class kept its code: %d rows, want 1", n)
+	}
+}
+
+func TestRegenerateAccessCodeOfMissingClass(t *testing.T) {
+	_, err := class.NewClassRepository(dbtest.DB(t)).RegenerateAccessCode(t.Context(), 999)
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("RegenerateAccessCode error = %v, want %v", err, gorm.ErrRecordNotFound)
+	}
+}
+
 var users int
 
 func createUser(t *testing.T, db *gorm.DB) int64 {
@@ -164,6 +233,15 @@ func count(t *testing.T, db *gorm.DB, table string) int64 {
 	t.Helper()
 	var n int64
 	if err := db.Table(table).Count(&n).Error; err != nil {
+		t.Fatalf("count %s: %v", table, err)
+	}
+	return n
+}
+
+func countWhere(t *testing.T, db *gorm.DB, table, query string, args ...any) int64 {
+	t.Helper()
+	var n int64
+	if err := db.Table(table).Where(query, args...).Count(&n).Error; err != nil {
 		t.Fatalf("count %s: %v", table, err)
 	}
 	return n

@@ -2,6 +2,7 @@ package class
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -49,4 +50,25 @@ func (r *classRepository) GetForUser(ctx context.Context, id, userID int64) (*mo
 		return nil, err
 	}
 	return &c, nil
+}
+
+func (r *classRepository) RegenerateAccessCode(ctx context.Context, id int64) (*model.Class, error) {
+	for range maxAccessCodeAttempts {
+		var updated model.Class
+		err := gorm.G[model.Class](r.db).Raw(
+			"UPDATE classes SET access_code = ?, access_code_generated_at = ? WHERE id = ? RETURNING *",
+			r.newAccessCode(), time.Now(), id,
+		).Scan(ctx, &updated)
+		if errors.Is(err, gorm.ErrDuplicatedKey) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if updated.ID == 0 {
+			return nil, gorm.ErrRecordNotFound
+		}
+		return &updated, nil
+	}
+	return nil, errAccessCodeCollisions
 }
