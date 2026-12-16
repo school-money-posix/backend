@@ -12,5 +12,6 @@ func Migrate(db *gorm.DB) error {
 		&model.Child{},
 		&model.Account{},
 		&model.Transfer{},
+		&model.Class{},
 	)
 }

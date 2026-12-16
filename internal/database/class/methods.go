@@ -1,0 +1,40 @@
+package class
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"school-money-posix/backend/internal/model"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+const maxAccessCodeAttempts = 5
+
+var errAccessCodeCollisions = fmt.Errorf("no unique access code after %d attempts", maxAccessCodeAttempts)
+
+func (r *classRepository) Create(ctx context.Context, treasurerID int64, c model.Class) (*model.Class, error) {
+	c.TreasurerID = treasurerID
+	for range maxAccessCodeAttempts {
+		c.AccessCode = r.newAccessCode()
+		c.AccessCodeGeneratedAt = time.Now()
+		result := gorm.WithResult()
+		if err := gorm.G[model.Class](r.db, clause.OnConflict{DoNothing: true}, result).Create(ctx, &c); err != nil {
+			return nil, err
+		}
+		if result.RowsAffected == 1 {
+			return r.get(ctx, c.ID)
+		}
+	}
+	return nil, errAccessCodeCollisions
+}
+
+func (r *classRepository) get(ctx context.Context, id int64) (*model.Class, error) {
+	c, err := gorm.G[model.Class](r.db).Preload("Treasurer", nil).Where("id = ?", id).First(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
