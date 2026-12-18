@@ -41,15 +41,35 @@ func (r *classRepository) get(ctx context.Context, id int64) (*model.Class, erro
 }
 
 func (r *classRepository) ListForUser(ctx context.Context, userID int64) ([]model.Class, error) {
-	return gorm.G[model.Class](r.db).Preload("Treasurer", nil).Where("treasurer_id = ?", userID).Order("id").Find(ctx)
+	return r.withChildrenOf(userID).
+		Where("treasurer_id = ? OR id IN (SELECT class_id FROM class_memberships WHERE child_id IN (?))", userID, r.childrenOf(userID)).
+		Order("id").
+		Find(ctx)
 }
 
 func (r *classRepository) GetForUser(ctx context.Context, id, userID int64) (*model.Class, error) {
-	c, err := gorm.G[model.Class](r.db).Preload("Treasurer", nil).Where("id = ? AND treasurer_id = ?", id, userID).First(ctx)
+	c, err := r.withChildrenOf(userID).
+		Where("id = ? AND (treasurer_id = ? OR id IN (SELECT class_id FROM class_memberships WHERE joined_at IS NOT NULL AND child_id IN (?)))", id, userID, r.childrenOf(userID)).
+		First(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return &c, nil
+}
+
+func (r *classRepository) withChildrenOf(userID int64) gorm.ChainInterface[model.Class] {
+	return gorm.G[model.Class](r.db).
+		Select("classes.*, (SELECT count(*) FROM class_memberships WHERE class_id = classes.id AND joined_at IS NOT NULL) AS children_count").
+		Preload("Treasurer", nil).
+		Preload("Memberships", func(db gorm.PreloadBuilder) error {
+			db.Where("child_id IN (?)", r.childrenOf(userID)).Order("child_id")
+			return nil
+		}).
+		Preload("Memberships.Child", nil)
+}
+
+func (r *classRepository) childrenOf(userID int64) *gorm.DB {
+	return r.db.Table("child_parents").Select("child_id").Where("user_id = ?", userID)
 }
 
 func (r *classRepository) RegenerateAccessCode(ctx context.Context, id int64) (*model.Class, error) {

@@ -13,4 +13,5 @@ type Class struct {
 	AccessCodeGeneratedAt time.Time `gorm:"not null"`
 	CreatedAt             time.Time `gorm:"not null"`
 	Memberships           []ClassMembership
+	ChildrenCount         int64 `gorm:"->;-:migration"`
 }

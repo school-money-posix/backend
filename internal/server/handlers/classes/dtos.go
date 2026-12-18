@@ -32,6 +32,14 @@ type TreasurerResponse struct {
 	AvatarURL *string `json:"avatarUrl"`
 }
 
+type MyChildResponse struct {
+	ID        int64                  `json:"id"`
+	FirstName string                 `json:"firstName"`
+	LastName  string                 `json:"lastName"`
+	AvatarURL *string                `json:"avatarUrl"`
+	Status    model.MembershipStatus `json:"status" enums:"pending,active"`
+}
+
 type ClassResponse struct {
 	ID                    int64             `json:"id"`
 	Name                  string            `json:"name" example:"3B"`
@@ -39,6 +47,8 @@ type ClassResponse struct {
 	RequiresApproval      bool              `json:"requiresApproval"`
 	IsTreasurer           bool              `json:"isTreasurer"`
 	Treasurer             TreasurerResponse `json:"treasurer"`
+	ChildrenCount         int64             `json:"childrenCount"`
+	MyChildren            []MyChildResponse `json:"myChildren"`
 	AccessCode            *string           `json:"accessCode,omitempty" example:"K7P-3QX"`
 	AccessCodeGeneratedAt *time.Time        `json:"accessCodeGeneratedAt,omitempty"`
 }
@@ -56,6 +66,17 @@ func NewClassResponse(c *model.Class, userID int64, store storage.Storage) Class
 			LastName:  c.Treasurer.LastName,
 			AvatarURL: avatar.URL(store, c.Treasurer.AvatarID),
 		},
+		ChildrenCount: c.ChildrenCount,
+		MyChildren:    make([]MyChildResponse, 0, len(c.Memberships)),
+	}
+	for _, m := range c.Memberships {
+		resp.MyChildren = append(resp.MyChildren, MyChildResponse{
+			ID:        m.Child.ID,
+			FirstName: m.Child.FirstName,
+			LastName:  m.Child.LastName,
+			AvatarURL: avatar.URL(store, m.Child.AvatarID),
+			Status:    m.Status(),
+		})
 	}
 	if resp.IsTreasurer {
 		code, generatedAt := util.FormatAccessCode(c.AccessCode), c.AccessCodeGeneratedAt

@@ -268,6 +268,49 @@ func TestJoinWithMissingChild(t *testing.T) {
 	}
 }
 
+func TestParentSeesClassesOfTheirChildren(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := class.NewWithAccessCodes(db, "AAAAAA", "BBBBBB", "CCCCCC")
+	treasurer, parent, stranger := createUser(t, db), createUser(t, db), createUser(t, db)
+	open, err := repo.Create(t.Context(), treasurer, newClass("3B", false))
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	gated := createClass(t, repo, treasurer, "1A")
+	createClass(t, repo, treasurer, "2C")
+	ann, ben := createChild(t, db, parent), createChild(t, db, parent)
+	join(t, repo, ann, parent, "AAAAAA")
+	join(t, repo, createChild(t, db, stranger), stranger, "AAAAAA")
+	join(t, repo, ben, parent, "BBBBBB")
+
+	list, err := repo.ListForUser(t.Context(), parent)
+	if err != nil {
+		t.Fatalf("ListForUser: %v", err)
+	}
+	if len(list) != 2 || list[0].ID != open.ID || list[1].ID != gated {
+		t.Fatalf("ListForUser = %+v, want Classes %d and %d", list, open.ID, gated)
+	}
+	if list[0].ChildrenCount != 2 || list[1].ChildrenCount != 0 {
+		t.Fatalf("ChildrenCount = %d and %d, want 2 and 0 without the pending child", list[0].ChildrenCount, list[1].ChildrenCount)
+	}
+	for i, want := range []int64{ann, ben} {
+		if m := list[i].Memberships; len(m) != 1 || m[0].Child.ID != want {
+			t.Fatalf("Memberships of Class %d = %+v, want only own Child %d", list[i].ID, m, want)
+		}
+	}
+
+	got, err := repo.GetForUser(t.Context(), open.ID, parent)
+	if err != nil {
+		t.Fatalf("GetForUser: %v", err)
+	}
+	if got.ChildrenCount != 2 || len(got.Memberships) != 1 {
+		t.Fatalf("GetForUser = %+v, want 2 children, 1 of them own", got)
+	}
+	if _, err := repo.GetForUser(t.Context(), gated, parent); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("GetForUser of a pending Class error = %v, want %v", err, gorm.ErrRecordNotFound)
+	}
+}
+
 var users int
 
 func createUser(t *testing.T, db *gorm.DB) int64 {
@@ -289,10 +332,20 @@ func createClass(t *testing.T, repo class.ClassRepository, treasurer int64, name
 	return c.ID
 }
 
-func createChild(t *testing.T, db *gorm.DB) int64 {
+func join(t *testing.T, repo class.ClassRepository, childID, userID int64, code string) {
+	t.Helper()
+	if _, err := repo.Join(t.Context(), childID, userID, code); err != nil {
+		t.Fatalf("join class: %v", err)
+	}
+}
+
+func createChild(t *testing.T, db *gorm.DB, parents ...int64) int64 {
 	t.Helper()
 	c := model.Child{FirstName: "Ann", LastName: "Smith", BirthDate: time.Date(2018, 5, 1, 0, 0, 0, 0, time.UTC)}
-	if err := db.Create(&c).Error; err != nil {
+	for _, id := range parents {
+		c.Parents = append(c.Parents, model.User{ID: id})
+	}
+	if err := db.Omit("Parents.*").Create(&c).Error; err != nil {
 		t.Fatalf("create child: %v", err)
 	}
 	return c.ID

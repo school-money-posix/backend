@@ -195,6 +195,7 @@ func TestCreateClass(t *testing.T) {
 		"id": 1.0, "name": "3B", "school": "Szkoła Podstawowa nr 12 w Łodzi", "requiresApproval": true, "isTreasurer": true,
 		"treasurer":  map[string]any{"id": 1.0, "firstName": "Anna", "lastName": "Kowalska", "avatarUrl": testStorageURL + "avatars/" + annaAvatar},
 		"accessCode": "K7P-3QX", "accessCodeGeneratedAt": "2026-09-03T10:15:00Z",
+		"childrenCount": 0.0, "myChildren": []any{},
 	}
 	assertJSON(t, got, want)
 	if c := classes.classes[1]; c == nil || c.TreasurerID != anna.ID {
@@ -273,6 +274,23 @@ func TestClassResponseHidesAccessCodeFromOthers(t *testing.T) {
 	}
 }
 
+func TestClassResponseShowsOwnChildren(t *testing.T) {
+	c := &model.Class{ID: 1, ChildrenCount: 24, Memberships: []model.ClassMembership{
+		{Child: model.Child{ID: 10, FirstName: "Zosia", LastName: "Kowalska", AvatarID: &annaAvatar}, JoinedAt: &generatedAt},
+		{Child: model.Child{ID: 11, FirstName: "Antek", LastName: "Kowalski"}},
+	}}
+
+	got := NewClassResponse(c, anna.ID, fakeStore{})
+	if got.ChildrenCount != 24 {
+		t.Fatalf("childrenCount = %d, want 24", got.ChildrenCount)
+	}
+	avatarURL := testStorageURL + "avatars/" + annaAvatar
+	assertJSON(t, got.MyChildren, []MyChildResponse{
+		{ID: 10, FirstName: "Zosia", LastName: "Kowalska", AvatarURL: &avatarURL, Status: model.MembershipStatusActive},
+		{ID: 11, FirstName: "Antek", LastName: "Kowalski", Status: model.MembershipStatusPending},
+	})
+}
+
 func TestListClasses(t *testing.T) {
 	classes := newClasses()
 	classes.add("3B", anna)
@@ -315,6 +333,7 @@ func TestGetClass(t *testing.T) {
 		"id": 1.0, "name": "3B", "school": "SP 12", "requiresApproval": true, "isTreasurer": true,
 		"treasurer":  map[string]any{"id": 1.0, "firstName": "Anna", "lastName": "Kowalska", "avatarUrl": testStorageURL + "avatars/" + annaAvatar},
 		"accessCode": "K7P-3QX", "accessCodeGeneratedAt": "2026-09-03T10:15:00Z",
+		"childrenCount": 0.0, "myChildren": []any{},
 	}
 	assertJSON(t, got, want)
 }
@@ -354,6 +373,7 @@ func TestRegenerateAccessCode(t *testing.T) {
 		"id": 1.0, "name": "3B", "school": "SP 12", "requiresApproval": true, "isTreasurer": true,
 		"treasurer":  map[string]any{"id": 1.0, "firstName": "Anna", "lastName": "Kowalska", "avatarUrl": testStorageURL + "avatars/" + annaAvatar},
 		"accessCode": "N3W-4CD", "accessCodeGeneratedAt": "2026-12-16T08:00:00Z",
+		"childrenCount": 0.0, "myChildren": []any{},
 	}
 	assertJSON(t, got, want)
 }
