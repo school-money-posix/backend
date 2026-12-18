@@ -166,7 +166,7 @@ func (h *Handler) Update(ctx *gin.Context) {
 // @Tags children
 // @Param id path int true "child id"
 // @Success 204
-// @Failure 401,404,500 {object} handlers.ErrorResponse
+// @Failure 401,404,409,500 {object} handlers.ErrorResponse
 // @Router /children/{id} [delete]
 func (h *Handler) Delete(ctx *gin.Context) {
 	c, _, ok := h.childOfCurrentUser(ctx)
@@ -177,6 +177,10 @@ func (h *Handler) Delete(ctx *gin.Context) {
 	avatarID, err := h.children.Delete(ctx.Request.Context(), c.ID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		childNotFound(ctx)
+		return
+	}
+	if errors.Is(err, gorm.ErrForeignKeyViolated) {
+		handlers.Error(ctx, http.StatusConflict, "child belongs to a class")
 		return
 	}
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"school-money-posix/backend/internal/database/child"
+	"school-money-posix/backend/internal/database/class"
 	"school-money-posix/backend/internal/database/dbtest"
 	"school-money-posix/backend/internal/model"
 
@@ -127,6 +128,61 @@ func TestDeleteRemovesParentLinks(t *testing.T) {
 	}
 }
 
+func TestParentSeesTheClassOfTheChild(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := child.NewChildRepository(db)
+	alice := createUser(t, db)
+	ann, ben := createChild(t, repo, alice, "Ann"), createChild(t, repo, alice, "Ben")
+	joinClass(t, db, ann, alice, false)
+
+	list, err := repo.ListByParent(t.Context(), alice)
+	if err != nil {
+		t.Fatalf("ListByParent: %v", err)
+	}
+	if len(list) != 2 || list[0].Membership == nil || list[0].Membership.Class.Name != "3B" || list[1].Membership != nil {
+		t.Fatalf("ListByParent = %+v, want only Child %d in Class 3B", list, ann)
+	}
+
+	for id, inClass := range map[int64]bool{ann: true, ben: false} {
+		got, err := repo.GetForParent(t.Context(), id, alice)
+		if err != nil {
+			t.Fatalf("GetForParent: %v", err)
+		}
+		if (got.Membership != nil) != inClass {
+			t.Fatalf("GetForParent(%d) Membership = %+v, want in a class: %v", id, got.Membership, inClass)
+		}
+	}
+}
+
+func TestDeleteChildInClass(t *testing.T) {
+	tests := map[string]struct {
+		requiresApproval bool
+		wantErr          error
+		left             int64
+	}{
+		"member cannot be deleted":                  {false, gorm.ErrForeignKeyViolated, 1},
+		"pending request is deleted with the child": {true, nil, 0},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			db := dbtest.DB(t)
+			repo := child.NewChildRepository(db)
+			alice := createUser(t, db)
+			ann := createChild(t, repo, alice, "Ann")
+			joinClass(t, db, ann, alice, tt.requiresApproval)
+
+			if _, err := repo.Delete(t.Context(), ann); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Delete error = %v, want %v", err, tt.wantErr)
+			}
+			for _, table := range []string{"children", "child_parents", "class_memberships"} {
+				if n := count(t, db, table); n != tt.left {
+					t.Fatalf("%s after Delete = %d, want %d", table, n, tt.left)
+				}
+			}
+		})
+	}
+}
+
 func TestSetAvatarIDReturnsThePreviousOne(t *testing.T) {
 	db := dbtest.DB(t)
 	repo := child.NewChildRepository(db)
@@ -169,6 +225,18 @@ func createChild(t *testing.T, repo child.ChildRepository, parent int64, name st
 		t.Fatalf("create child: %v", err)
 	}
 	return c.ID
+}
+
+func joinClass(t *testing.T, db *gorm.DB, childID, userID int64, requiresApproval bool) {
+	t.Helper()
+	repo := class.NewClassRepository(db)
+	c, err := repo.Create(t.Context(), userID, model.Class{Name: "3B", School: "SP 12", RequiresApproval: requiresApproval})
+	if err != nil {
+		t.Fatalf("create class: %v", err)
+	}
+	if _, err := repo.Join(t.Context(), childID, userID, c.AccessCode); err != nil {
+		t.Fatalf("join class: %v", err)
+	}
 }
 
 func newChild(name string) model.Child {

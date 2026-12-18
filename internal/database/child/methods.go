@@ -31,6 +31,7 @@ func (r *childRepository) ListByParent(ctx context.Context, parentID int64) ([]m
 	err := r.db.WithContext(ctx).
 		Joins(parentJoin).
 		Where("child_parents.user_id = ?", parentID).
+		Preload("Membership.Class").
 		Order("children.id").
 		Find(&list).Error
 	return list, err
@@ -42,6 +43,7 @@ func (r *childRepository) GetForParent(ctx context.Context, id, parentID int64) 
 		Joins(parentJoin).
 		Where("children.id = ? AND child_parents.user_id = ?", id, parentID).
 		Preload("Parents", func(db *gorm.DB) *gorm.DB { return db.Order("users.id") }).
+		Preload("Membership.Class").
 		First(&c).Error
 	if err != nil {
 		return nil, err
@@ -66,7 +68,11 @@ func (r *childRepository) SetDetails(ctx context.Context, id int64, details mode
 
 func (r *childRepository) Delete(ctx context.Context, id int64) (*string, error) {
 	var deleted model.Child
-	err := r.db.WithContext(ctx).Raw("DELETE FROM children WHERE id = ? RETURNING id, avatar_id", id).Scan(&deleted).Error
+	err := gorm.G[model.Child](r.db).Raw(`
+		WITH withdrawn AS (DELETE FROM class_memberships WHERE child_id = ? AND joined_at IS NULL)
+		DELETE FROM children WHERE id = ? RETURNING id, avatar_id`,
+		id, id,
+	).Scan(ctx, &deleted)
 	if err != nil {
 		return nil, err
 	}
