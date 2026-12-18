@@ -36,6 +36,10 @@ func newUserResponse(u *model.User, store storage.Storage) PersonResponse {
 	return PersonResponse{ID: u.ID, FirstName: u.FirstName, LastName: u.LastName, AvatarURL: avatar.URL(store, u.AvatarID)}
 }
 
+func newChildResponse(c *model.Child, store storage.Storage) PersonResponse {
+	return PersonResponse{ID: c.ID, FirstName: c.FirstName, LastName: c.LastName, AvatarURL: avatar.URL(store, c.AvatarID)}
+}
+
 type MyChildResponse struct {
 	ID        int64                  `json:"id"`
 	FirstName string                 `json:"firstName"`
@@ -108,13 +112,34 @@ type JoinRequestResponse struct {
 
 func NewJoinRequestResponse(m *model.ClassMembership, store storage.Storage) JoinRequestResponse {
 	return JoinRequestResponse{
-		Child: PersonResponse{
-			ID:        m.Child.ID,
-			FirstName: m.Child.FirstName,
-			LastName:  m.Child.LastName,
-			AvatarURL: avatar.URL(store, m.Child.AvatarID),
-		},
+		Child:       newChildResponse(&m.Child, store),
 		RequestedBy: newUserResponse(&m.RequestedBy, store),
 		RequestedAt: m.RequestedAt,
 	}
+}
+
+type ParentResponse struct {
+	PersonResponse
+	Email string `json:"email"`
+}
+
+type ClassChildResponse struct {
+	PersonResponse
+	BirthDate string           `json:"birthDate" example:"2017-03-09"`
+	JoinedAt  *time.Time       `json:"joinedAt"`
+	Parents   []ParentResponse `json:"parents"`
+}
+
+func NewClassChildResponse(m *model.ClassMembership, store storage.Storage) ClassChildResponse {
+	resp := ClassChildResponse{
+		PersonResponse: newChildResponse(&m.Child, store),
+		BirthDate:      m.Child.BirthDate.Format(time.DateOnly),
+		JoinedAt:       m.JoinedAt,
+		Parents:        make([]ParentResponse, 0, len(m.Child.Parents)),
+	}
+	for i := range m.Child.Parents {
+		p := &m.Child.Parents[i]
+		resp.Parents = append(resp.Parents, ParentResponse{PersonResponse: newUserResponse(p, store), Email: p.Email})
+	}
+	return resp
 }

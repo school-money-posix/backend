@@ -27,6 +27,8 @@ type classStore interface {
 	ListJoinRequests(ctx context.Context, classID int64) ([]model.ClassMembership, error)
 	ApproveJoinRequest(ctx context.Context, classID, childID int64) error
 	RejectJoinRequest(ctx context.Context, classID, childID int64) error
+	ListChildren(ctx context.Context, classID int64) ([]model.ClassMembership, error)
+	RemoveChild(ctx context.Context, classID, childID int64) error
 }
 
 type childStore interface {
@@ -53,6 +55,8 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g.GET("/:id/join-requests", h.ListJoinRequests)
 	g.POST("/:id/join-requests/:childId/approve", h.ApproveJoinRequest)
 	g.DELETE("/:id/join-requests/:childId", h.RejectJoinRequest)
+	g.GET("/:id/children", h.ListChildren)
+	g.DELETE("/:id/children/:childId", h.RemoveChild)
 }
 
 func (h *Handler) Create(ctx *gin.Context) {
@@ -221,6 +225,66 @@ func (h *Handler) decideJoinRequest(ctx *gin.Context, action string, decide func
 	}
 	if err != nil {
 		handlers.InternalError(ctx, action, err)
+		return
+	}
+
+	ctx.Status(http.StatusNoContent)
+}
+
+func (h *Handler) ListChildren(ctx *gin.Context) {
+	c, _, ok := h.classOfCurrentUser(ctx)
+	if !ok {
+		return
+	}
+
+	list, err := h.classes.ListChildren(ctx.Request.Context(), c.ID)
+	if err != nil {
+		handlers.InternalError(ctx, "list children of class", err)
+		return
+	}
+
+	resp := make([]ClassChildResponse, 0, len(list))
+	for i := range list {
+		resp = append(resp, NewClassChildResponse(&list[i], h.store))
+	}
+	ctx.JSON(http.StatusOK, resp)
+}
+
+func (h *Handler) RemoveChild(ctx *gin.Context) {
+	userID, ok := middleware.UserID(ctx)
+	if !ok {
+		handlers.Error(ctx, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	classID, err := strconv.ParseInt(ctx.Param("id"), 10, 64)
+	if err != nil {
+		classNotFound(ctx)
+		return
+	}
+	childID, err := strconv.ParseInt(ctx.Param("childId"), 10, 64)
+	if err != nil {
+		childNotFound(ctx)
+		return
+	}
+
+	_, err = h.children.GetForParent(ctx.Request.Context(), childID, userID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		if _, _, ok := h.classOfTreasurer(ctx); !ok {
+			return
+		}
+	} else if err != nil {
+		handlers.InternalError(ctx, "get child", err)
+		return
+	}
+
+	err = h.classes.RemoveChild(ctx.Request.Context(), classID, childID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		childNotFound(ctx)
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "remove child from class", err)
 		return
 	}
 

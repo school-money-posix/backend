@@ -43,6 +43,8 @@ type fakeClasses struct {
 	requestsErr   error
 	requests      []model.ClassMembership
 	approved      []int64
+	children      []model.ClassMembership
+	childrenErr   error
 	members       map[int64]bool
 	users         map[int64]model.User
 	classes       map[int64]*model.Class
@@ -155,6 +157,23 @@ func (f *fakeClasses) takeRequest(classID, childID int64) error {
 	for i, m := range f.requests {
 		if m.ClassID == classID && m.ChildID == childID {
 			f.requests = slices.Delete(f.requests, i, i+1)
+			return nil
+		}
+	}
+	return gorm.ErrRecordNotFound
+}
+
+func (f *fakeClasses) ListChildren(_ context.Context, classID int64) ([]model.ClassMembership, error) {
+	return f.children, f.childrenErr
+}
+
+func (f *fakeClasses) RemoveChild(_ context.Context, classID, childID int64) error {
+	if f.childrenErr != nil {
+		return f.childrenErr
+	}
+	for i, m := range f.children {
+		if m.ClassID == classID && m.ChildID == childID {
+			f.children = slices.Delete(f.children, i, i+1)
 			return nil
 		}
 	}
@@ -560,6 +579,80 @@ func TestJoinRequestsRejected(t *testing.T) {
 			}
 			if len(classes.requests) != 1 {
 				t.Fatal("join request was decided")
+			}
+		})
+	}
+}
+
+func classWithZosia() *fakeClasses {
+	classes := newClasses()
+	classes.add("3B", piotr)
+	classes.members = map[int64]bool{anna.ID: true, marek.ID: true}
+	classes.children = []model.ClassMembership{{
+		ClassID: 1, ChildID: zosiaID, JoinedAt: &generatedAt,
+		Child: model.Child{ID: zosiaID, FirstName: "Zosia", LastName: "Kowalska", BirthDate: time.Date(2018, 3, 14, 0, 0, 0, 0, time.UTC), Parents: []model.User{anna}},
+	}}
+	return classes
+}
+
+func TestListClassChildren(t *testing.T) {
+	got := decode[[]map[string]any](t, serve(t, classWithZosia(), http.MethodGet, classesPath+"/1/children", "", marek.ID), http.StatusOK)
+
+	assertJSON(t, got, []map[string]any{{
+		"id": 10.0, "firstName": "Zosia", "lastName": "Kowalska", "avatarUrl": nil, "birthDate": "2018-03-14", "joinedAt": "2026-09-03T10:15:00Z",
+		"parents": []any{map[string]any{
+			"id": 1.0, "firstName": "Anna", "lastName": "Kowalska", "avatarUrl": testStorageURL + "avatars/" + annaAvatar, "email": "anna@example.com",
+		}},
+	}})
+}
+
+func TestListClassChildrenRejected(t *testing.T) {
+	classes := classWithZosia()
+	classes.members = nil
+	decode[map[string]any](t, serve(t, classes, http.MethodGet, classesPath+"/1/children", "", marek.ID), http.StatusNotFound)
+
+	classes.childrenErr = errors.New("db down")
+	decode[map[string]any](t, serve(t, classes, http.MethodGet, classesPath+"/1/children", "", piotr.ID), http.StatusInternalServerError)
+}
+
+func TestRemoveChild(t *testing.T) {
+	for name, userID := range map[string]int64{"treasurer": piotr.ID, "parent of the child": anna.ID} {
+		t.Run(name, func(t *testing.T) {
+			classes := classWithZosia()
+
+			rec := serve(t, classes, http.MethodDelete, classesPath+"/1/children/10", "", userID)
+			if rec.Code != http.StatusNoContent || len(classes.children) != 0 {
+				t.Fatalf("status = %d, children left = %d, want 204 and none (body %q)", rec.Code, len(classes.children), rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestRemoveChildRejected(t *testing.T) {
+	tests := map[string]struct {
+		path   string
+		userID int64
+		err    error
+		status int
+	}{
+		"other parent of the class":  {"/1/children/10", marek.ID, nil, http.StatusForbidden},
+		"user outside the class":     {"/1/children/10", 4, nil, http.StatusNotFound},
+		"own child in another class": {"/99/children/10", anna.ID, nil, http.StatusNotFound},
+		"missing child":              {"/1/children/11", piotr.ID, nil, http.StatusNotFound},
+		"class id not a number":      {"/abc/children/10", anna.ID, nil, http.StatusNotFound},
+		"child id not a number":      {"/1/children/abc", piotr.ID, nil, http.StatusNotFound},
+		"store fails":                {"/1/children/10", anna.ID, errors.New("db down"), http.StatusInternalServerError},
+		"unauthorized":               {"/1/children/10", 0, nil, http.StatusUnauthorized},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			classes := classWithZosia()
+			classes.childrenErr = tt.err
+
+			decode[map[string]any](t, serve(t, classes, http.MethodDelete, classesPath+tt.path, "", tt.userID), tt.status)
+			if len(classes.children) != 1 {
+				t.Fatal("child was removed")
 			}
 		})
 	}

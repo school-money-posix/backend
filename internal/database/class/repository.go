@@ -18,6 +18,8 @@ type ClassRepository interface {
 	ListJoinRequests(ctx context.Context, classID int64) ([]model.ClassMembership, error)
 	ApproveJoinRequest(ctx context.Context, classID, childID int64) error
 	RejectJoinRequest(ctx context.Context, classID, childID int64) error
+	ListChildren(ctx context.Context, classID int64) ([]model.ClassMembership, error)
+	RemoveChild(ctx context.Context, classID, childID int64) error
 }
 
 type classRepository struct {

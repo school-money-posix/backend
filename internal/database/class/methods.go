@@ -138,6 +138,23 @@ func (r *classRepository) RejectJoinRequest(ctx context.Context, classID, childI
 	return oneRow(rows, err)
 }
 
+func (r *classRepository) ListChildren(ctx context.Context, classID int64) ([]model.ClassMembership, error) {
+	return gorm.G[model.ClassMembership](r.db).
+		Preload("Child", nil).
+		Preload("Child.Parents", func(db gorm.PreloadBuilder) error {
+			db.Order("users.id")
+			return nil
+		}).
+		Where("class_id = ? AND joined_at IS NOT NULL", classID).
+		Order("joined_at, child_id").
+		Find(ctx)
+}
+
+func (r *classRepository) RemoveChild(ctx context.Context, classID, childID int64) error {
+	rows, err := gorm.G[model.ClassMembership](r.db).Where("class_id = ? AND child_id = ?", classID, childID).Delete(ctx)
+	return oneRow(rows, err)
+}
+
 func oneRow(rows int, err error) error {
 	if err == nil && rows == 0 {
 		return gorm.ErrRecordNotFound
