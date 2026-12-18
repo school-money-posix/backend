@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +40,9 @@ type fakeClasses struct {
 	err           error
 	regenerateErr error
 	joinErr       error
+	requestsErr   error
+	requests      []model.ClassMembership
+	approved      []int64
 	members       map[int64]bool
 	users         map[int64]model.User
 	classes       map[int64]*model.Class
@@ -126,6 +130,35 @@ func (f *fakeClasses) Join(_ context.Context, childID, requestedByID int64, acce
 		return &m, nil
 	}
 	return nil, gorm.ErrRecordNotFound
+}
+
+func (f *fakeClasses) ListJoinRequests(_ context.Context, classID int64) ([]model.ClassMembership, error) {
+	return f.requests, f.requestsErr
+}
+
+func (f *fakeClasses) ApproveJoinRequest(_ context.Context, classID, childID int64) error {
+	if err := f.takeRequest(classID, childID); err != nil {
+		return err
+	}
+	f.approved = append(f.approved, childID)
+	return nil
+}
+
+func (f *fakeClasses) RejectJoinRequest(_ context.Context, classID, childID int64) error {
+	return f.takeRequest(classID, childID)
+}
+
+func (f *fakeClasses) takeRequest(classID, childID int64) error {
+	if f.requestsErr != nil {
+		return f.requestsErr
+	}
+	for i, m := range f.requests {
+		if m.ClassID == classID && m.ChildID == childID {
+			f.requests = slices.Delete(f.requests, i, i+1)
+			return nil
+		}
+	}
+	return gorm.ErrRecordNotFound
 }
 
 type fakeChildren map[int64]int64
@@ -448,6 +481,86 @@ func TestJoinClassRejected(t *testing.T) {
 			classes.joinErr = tt.joinErr
 
 			decode[map[string]any](t, serve(t, classes, http.MethodPost, classesPath+"/join", tt.body, tt.userID), tt.status)
+		})
+	}
+}
+
+func classWithJoinRequest() *fakeClasses {
+	classes := newClasses()
+	classes.add("3B", anna)
+	classes.requests = []model.ClassMembership{{
+		ClassID: 1, ChildID: 20, Child: model.Child{ID: 20, FirstName: "Maja", LastName: "Nowak"}, RequestedBy: piotr, RequestedAt: generatedAt,
+	}}
+	return classes
+}
+
+func TestListJoinRequests(t *testing.T) {
+	got := decode[[]map[string]any](t, serve(t, classWithJoinRequest(), http.MethodGet, classesPath+"/1/join-requests", "", anna.ID), http.StatusOK)
+
+	assertJSON(t, got, []map[string]any{{
+		"child":       map[string]any{"id": 20.0, "firstName": "Maja", "lastName": "Nowak", "avatarUrl": nil},
+		"requestedBy": map[string]any{"id": 2.0, "firstName": "Piotr", "lastName": "Nowak", "avatarUrl": nil},
+		"requestedAt": "2026-09-03T10:15:00Z",
+	}})
+}
+
+func TestDecideJoinRequest(t *testing.T) {
+	tests := map[string]struct {
+		method   string
+		path     string
+		approved []int64
+	}{
+		"approve": {http.MethodPost, classesPath + "/1/join-requests/20/approve", []int64{20}},
+		"reject":  {http.MethodDelete, classesPath + "/1/join-requests/20", nil},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			classes := classWithJoinRequest()
+
+			rec := serve(t, classes, tt.method, tt.path, "", anna.ID)
+			if rec.Code != http.StatusNoContent {
+				t.Fatalf("status = %d, want 204 (body %q)", rec.Code, rec.Body.String())
+			}
+			if len(classes.requests) != 0 || !slices.Equal(classes.approved, tt.approved) {
+				t.Fatalf("requests = %v, approved = %v, want no requests and approved %v", classes.requests, classes.approved, tt.approved)
+			}
+		})
+	}
+}
+
+func TestJoinRequestsRejected(t *testing.T) {
+	tests := map[string]struct {
+		class  string
+		child  string
+		userID int64
+		err    error
+		status int
+	}{
+		"member who is not the treasurer": {"1", "20", piotr.ID, nil, http.StatusForbidden},
+		"other user's class":              {"1", "20", marek.ID, nil, http.StatusNotFound},
+		"missing class":                   {"99", "20", anna.ID, nil, http.StatusNotFound},
+		"missing request":                 {"1", "21", anna.ID, nil, http.StatusNotFound},
+		"child id not a number":           {"1", "abc", anna.ID, nil, http.StatusNotFound},
+		"store fails":                     {"1", "20", anna.ID, errors.New("db down"), http.StatusInternalServerError},
+		"unauthorized":                    {"1", "20", 0, nil, http.StatusUnauthorized},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			classes := classWithJoinRequest()
+			classes.members = map[int64]bool{piotr.ID: true}
+			classes.requestsErr = tt.err
+			path := classesPath + "/" + tt.class + "/join-requests"
+
+			decode[map[string]any](t, serve(t, classes, http.MethodPost, path+"/"+tt.child+"/approve", "", tt.userID), tt.status)
+			decode[map[string]any](t, serve(t, classes, http.MethodDelete, path+"/"+tt.child, "", tt.userID), tt.status)
+			if tt.child == "20" {
+				decode[map[string]any](t, serve(t, classes, http.MethodGet, path, "", tt.userID), tt.status)
+			}
+			if len(classes.requests) != 1 {
+				t.Fatal("join request was decided")
+			}
 		})
 	}
 }

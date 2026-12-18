@@ -25,11 +25,15 @@ func (r CreateClassRequest) toClass() (model.Class, error) {
 	return c, nil
 }
 
-type TreasurerResponse struct {
+type PersonResponse struct {
 	ID        int64   `json:"id"`
 	FirstName string  `json:"firstName"`
 	LastName  string  `json:"lastName"`
 	AvatarURL *string `json:"avatarUrl"`
+}
+
+func newUserResponse(u *model.User, store storage.Storage) PersonResponse {
+	return PersonResponse{ID: u.ID, FirstName: u.FirstName, LastName: u.LastName, AvatarURL: avatar.URL(store, u.AvatarID)}
 }
 
 type MyChildResponse struct {
@@ -46,7 +50,7 @@ type ClassResponse struct {
 	School                string            `json:"school" example:"Szkoła Podstawowa nr 12 w Łodzi"`
 	RequiresApproval      bool              `json:"requiresApproval"`
 	IsTreasurer           bool              `json:"isTreasurer"`
-	Treasurer             TreasurerResponse `json:"treasurer"`
+	Treasurer             PersonResponse    `json:"treasurer"`
 	ChildrenCount         int64             `json:"childrenCount"`
 	MyChildren            []MyChildResponse `json:"myChildren"`
 	AccessCode            *string           `json:"accessCode,omitempty" example:"K7P-3QX"`
@@ -60,14 +64,9 @@ func NewClassResponse(c *model.Class, userID int64, store storage.Storage) Class
 		School:           c.School,
 		RequiresApproval: c.RequiresApproval,
 		IsTreasurer:      c.TreasurerID == userID,
-		Treasurer: TreasurerResponse{
-			ID:        c.Treasurer.ID,
-			FirstName: c.Treasurer.FirstName,
-			LastName:  c.Treasurer.LastName,
-			AvatarURL: avatar.URL(store, c.Treasurer.AvatarID),
-		},
-		ChildrenCount: c.ChildrenCount,
-		MyChildren:    make([]MyChildResponse, 0, len(c.Memberships)),
+		Treasurer:        newUserResponse(&c.Treasurer, store),
+		ChildrenCount:    c.ChildrenCount,
+		MyChildren:       make([]MyChildResponse, 0, len(c.Memberships)),
 	}
 	for _, m := range c.Memberships {
 		resp.MyChildren = append(resp.MyChildren, MyChildResponse{
@@ -99,4 +98,23 @@ type JoinedClassResponse struct {
 
 func NewJoinedClassResponse(m *model.ClassMembership) JoinedClassResponse {
 	return JoinedClassResponse{ID: m.Class.ID, Name: m.Class.Name, School: m.Class.School, Status: m.Status()}
+}
+
+type JoinRequestResponse struct {
+	Child       PersonResponse `json:"child"`
+	RequestedBy PersonResponse `json:"requestedBy"`
+	RequestedAt time.Time      `json:"requestedAt"`
+}
+
+func NewJoinRequestResponse(m *model.ClassMembership, store storage.Storage) JoinRequestResponse {
+	return JoinRequestResponse{
+		Child: PersonResponse{
+			ID:        m.Child.ID,
+			FirstName: m.Child.FirstName,
+			LastName:  m.Child.LastName,
+			AvatarURL: avatar.URL(store, m.Child.AvatarID),
+		},
+		RequestedBy: newUserResponse(&m.RequestedBy, store),
+		RequestedAt: m.RequestedAt,
+	}
 }

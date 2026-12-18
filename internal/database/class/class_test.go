@@ -1,6 +1,7 @@
 package class_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -309,6 +310,52 @@ func TestParentSeesClassesOfTheirChildren(t *testing.T) {
 	if _, err := repo.GetForUser(t.Context(), gated, parent); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("GetForUser of a pending Class error = %v, want %v", err, gorm.ErrRecordNotFound)
 	}
+}
+
+func TestJoinRequests(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := class.NewWithAccessCodes(db, "AAAAAA", "BBBBBB")
+	treasurer, parent := createUser(t, db), createUser(t, db)
+	first, other := createClass(t, repo, treasurer, "3B"), createClass(t, repo, treasurer, "1A")
+	ann, ben, eve := createChild(t, db, parent), createChild(t, db, parent), createChild(t, db, parent)
+	join(t, repo, ben, parent, "AAAAAA")
+	join(t, repo, ann, parent, "AAAAAA")
+	join(t, repo, eve, parent, "BBBBBB")
+
+	list, err := repo.ListJoinRequests(t.Context(), first)
+	if err != nil {
+		t.Fatalf("ListJoinRequests: %v", err)
+	}
+	if len(list) != 2 || list[0].Child.ID != ben || list[1].Child.ID != ann || list[0].RequestedBy.ID != parent {
+		t.Fatalf("ListJoinRequests = %+v, want Children %d and %d requested by User %d", list, ben, ann, parent)
+	}
+
+	if err := repo.ApproveJoinRequest(t.Context(), first, ann); err != nil {
+		t.Fatalf("ApproveJoinRequest: %v", err)
+	}
+	if err := repo.RejectJoinRequest(t.Context(), first, ben); err != nil {
+		t.Fatalf("RejectJoinRequest: %v", err)
+	}
+
+	decisions := map[string]func(ctx context.Context, classID, childID int64) error{
+		"approve": repo.ApproveJoinRequest,
+		"reject":  repo.RejectJoinRequest,
+	}
+	for name, decide := range decisions {
+		for _, id := range []int64{ann, ben, eve} {
+			if err := decide(t.Context(), first, id); !errors.Is(err, gorm.ErrRecordNotFound) {
+				t.Fatalf("%s of Child %d without a request in this Class error = %v, want %v", name, id, err, gorm.ErrRecordNotFound)
+			}
+		}
+	}
+	if n := countWhere(t, db, "class_memberships", "class_id = ? AND child_id = ? AND joined_at IS NOT NULL", first, ann); n != 1 {
+		t.Fatalf("approved memberships = %d, want 1", n)
+	}
+	if n := countWhere(t, db, "class_memberships", "class_id = ? AND child_id = ? AND joined_at IS NULL", other, eve); n != 1 {
+		t.Fatalf("requests in the other Class = %d, want 1", n)
+	}
+
+	join(t, repo, ben, parent, "AAAAAA")
 }
 
 var users int

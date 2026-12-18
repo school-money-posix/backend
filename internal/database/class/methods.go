@@ -116,3 +116,31 @@ func (r *classRepository) Join(ctx context.Context, childID, requestedByID int64
 	m.Class = *c
 	return &m, nil
 }
+
+const joinRequestOf = "class_id = ? AND child_id = ? AND joined_at IS NULL"
+
+func (r *classRepository) ListJoinRequests(ctx context.Context, classID int64) ([]model.ClassMembership, error) {
+	return gorm.G[model.ClassMembership](r.db).
+		Preload("Child", nil).
+		Preload("RequestedBy", nil).
+		Where("class_id = ? AND joined_at IS NULL", classID).
+		Order("requested_at, child_id").
+		Find(ctx)
+}
+
+func (r *classRepository) ApproveJoinRequest(ctx context.Context, classID, childID int64) error {
+	rows, err := gorm.G[model.ClassMembership](r.db).Where(joinRequestOf, classID, childID).Update(ctx, "joined_at", time.Now())
+	return oneRow(rows, err)
+}
+
+func (r *classRepository) RejectJoinRequest(ctx context.Context, classID, childID int64) error {
+	rows, err := gorm.G[model.ClassMembership](r.db).Where(joinRequestOf, classID, childID).Delete(ctx)
+	return oneRow(rows, err)
+}
+
+func oneRow(rows int, err error) error {
+	if err == nil && rows == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return err
+}

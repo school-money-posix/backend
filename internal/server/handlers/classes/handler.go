@@ -24,6 +24,9 @@ type classStore interface {
 	GetForUser(ctx context.Context, id, userID int64) (*model.Class, error)
 	RegenerateAccessCode(ctx context.Context, id int64) (*model.Class, error)
 	Join(ctx context.Context, childID, requestedByID int64, accessCode string) (*model.ClassMembership, error)
+	ListJoinRequests(ctx context.Context, classID int64) ([]model.ClassMembership, error)
+	ApproveJoinRequest(ctx context.Context, classID, childID int64) error
+	RejectJoinRequest(ctx context.Context, classID, childID int64) error
 }
 
 type childStore interface {
@@ -47,6 +50,9 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g.POST("/join", h.Join)
 	g.GET("/:id", h.Get)
 	g.POST("/:id/access-code", h.RegenerateAccessCode)
+	g.GET("/:id/join-requests", h.ListJoinRequests)
+	g.POST("/:id/join-requests/:childId/approve", h.ApproveJoinRequest)
+	g.DELETE("/:id/join-requests/:childId", h.RejectJoinRequest)
 }
 
 func (h *Handler) Create(ctx *gin.Context) {
@@ -106,12 +112,8 @@ func (h *Handler) Get(ctx *gin.Context) {
 }
 
 func (h *Handler) RegenerateAccessCode(ctx *gin.Context) {
-	c, userID, ok := h.classOfCurrentUser(ctx)
+	c, userID, ok := h.classOfTreasurer(ctx)
 	if !ok {
-		return
-	}
-	if c.TreasurerID != userID {
-		handlers.Error(ctx, http.StatusForbidden, "only the treasurer can change the access code")
 		return
 	}
 
@@ -173,6 +175,70 @@ func (h *Handler) Join(ctx *gin.Context) {
 	ctx.JSON(http.StatusCreated, NewJoinedClassResponse(membership))
 }
 
+func (h *Handler) ListJoinRequests(ctx *gin.Context) {
+	c, _, ok := h.classOfTreasurer(ctx)
+	if !ok {
+		return
+	}
+
+	list, err := h.classes.ListJoinRequests(ctx.Request.Context(), c.ID)
+	if err != nil {
+		handlers.InternalError(ctx, "list join requests", err)
+		return
+	}
+
+	resp := make([]JoinRequestResponse, 0, len(list))
+	for i := range list {
+		resp = append(resp, NewJoinRequestResponse(&list[i], h.store))
+	}
+	ctx.JSON(http.StatusOK, resp)
+}
+
+func (h *Handler) ApproveJoinRequest(ctx *gin.Context) {
+	h.decideJoinRequest(ctx, "approve join request", h.classes.ApproveJoinRequest)
+}
+
+func (h *Handler) RejectJoinRequest(ctx *gin.Context) {
+	h.decideJoinRequest(ctx, "reject join request", h.classes.RejectJoinRequest)
+}
+
+func (h *Handler) decideJoinRequest(ctx *gin.Context, action string, decide func(ctx context.Context, classID, childID int64) error) {
+	c, _, ok := h.classOfTreasurer(ctx)
+	if !ok {
+		return
+	}
+
+	childID, err := strconv.ParseInt(ctx.Param("childId"), 10, 64)
+	if err != nil {
+		joinRequestNotFound(ctx)
+		return
+	}
+
+	err = decide(ctx.Request.Context(), c.ID, childID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		joinRequestNotFound(ctx)
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, action, err)
+		return
+	}
+
+	ctx.Status(http.StatusNoContent)
+}
+
+func (h *Handler) classOfTreasurer(ctx *gin.Context) (*model.Class, int64, bool) {
+	c, userID, ok := h.classOfCurrentUser(ctx)
+	if !ok {
+		return nil, 0, false
+	}
+	if c.TreasurerID != userID {
+		handlers.Error(ctx, http.StatusForbidden, "only the treasurer can do this")
+		return nil, 0, false
+	}
+	return c, userID, true
+}
+
 func (h *Handler) classOfCurrentUser(ctx *gin.Context) (*model.Class, int64, bool) {
 	userID, ok := middleware.UserID(ctx)
 	if !ok {
@@ -204,4 +270,8 @@ func classNotFound(ctx *gin.Context) {
 
 func childNotFound(ctx *gin.Context) {
 	handlers.Error(ctx, http.StatusNotFound, "child not found")
+}
+
+func joinRequestNotFound(ctx *gin.Context) {
+	handlers.Error(ctx, http.StatusNotFound, "join request not found")
 }
