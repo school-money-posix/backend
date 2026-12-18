@@ -44,3 +44,11 @@ func TestFormatAccessCode(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeAccessCode(t *testing.T) {
+	for _, code := range []string{"K7P3QX", "K7P-3QX", "k7p-3qx", " k7p 3qx\n"} {
+		if got := NormalizeAccessCode(code); got != "K7P3QX" {
+			t.Fatalf("NormalizeAccessCode(%q) = %q, want K7P3QX", code, got)
+		}
+	}
+}

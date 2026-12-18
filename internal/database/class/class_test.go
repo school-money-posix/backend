@@ -204,6 +204,70 @@ func TestRegenerateAccessCodeOfMissingClass(t *testing.T) {
 	}
 }
 
+func TestJoinFollowsRequiresApproval(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := class.NewClassRepository(db)
+	parent := createUser(t, db)
+
+	for _, requiresApproval := range []bool{true, false} {
+		c, err := repo.Create(t.Context(), parent, newClass("3B", requiresApproval))
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+
+		m, err := repo.Join(t.Context(), createChild(t, db), parent, c.AccessCode)
+		if err != nil {
+			t.Fatalf("Join: %v", err)
+		}
+		if m.Class.ID != c.ID || m.RequestedByID != parent || m.RequestedAt.IsZero() {
+			t.Fatalf("Join = %+v, want Class %d requested by User %d", m, c.ID, parent)
+		}
+		if pending := m.JoinedAt == nil; pending != requiresApproval {
+			t.Fatalf("Join pending = %v, want %v", pending, requiresApproval)
+		}
+	}
+}
+
+func TestJoinWithUnknownCode(t *testing.T) {
+	db := dbtest.DB(t)
+
+	_, err := class.NewClassRepository(db).Join(t.Context(), createChild(t, db), createUser(t, db), "AAAAAA")
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("Join error = %v, want %v", err, gorm.ErrRecordNotFound)
+	}
+}
+
+func TestChildJoinsOnlyOneClass(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := class.NewWithAccessCodes(db, "AAAAAA", "BBBBBB")
+	parent, child := createUser(t, db), createChild(t, db)
+	first := createClass(t, repo, parent, "3A")
+	createClass(t, repo, parent, "3B")
+	if _, err := repo.Join(t.Context(), child, parent, "AAAAAA"); err != nil {
+		t.Fatalf("Join: %v", err)
+	}
+
+	for _, code := range []string{"AAAAAA", "BBBBBB"} {
+		if _, err := repo.Join(t.Context(), child, parent, code); !errors.Is(err, gorm.ErrDuplicatedKey) {
+			t.Fatalf("second Join with %s error = %v, want %v", code, err, gorm.ErrDuplicatedKey)
+		}
+	}
+	if n := countWhere(t, db, "class_memberships", "child_id = ? AND class_id = ?", child, first); n != 1 {
+		t.Fatalf("memberships in the first class = %d, want 1", n)
+	}
+}
+
+func TestJoinWithMissingChild(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := class.NewWithAccessCodes(db, "AAAAAA")
+	parent := createUser(t, db)
+	createClass(t, repo, parent, "3B")
+
+	if _, err := repo.Join(t.Context(), 999, parent, "AAAAAA"); !errors.Is(err, gorm.ErrForeignKeyViolated) {
+		t.Fatalf("Join error = %v, want %v", err, gorm.ErrForeignKeyViolated)
+	}
+}
+
 var users int
 
 func createUser(t *testing.T, db *gorm.DB) int64 {
@@ -221,6 +285,15 @@ func createClass(t *testing.T, repo class.ClassRepository, treasurer int64, name
 	c, err := repo.Create(t.Context(), treasurer, newClass(name, true))
 	if err != nil {
 		t.Fatalf("create class: %v", err)
+	}
+	return c.ID
+}
+
+func createChild(t *testing.T, db *gorm.DB) int64 {
+	t.Helper()
+	c := model.Child{FirstName: "Ann", LastName: "Smith", BirthDate: time.Date(2018, 5, 1, 0, 0, 0, 0, time.UTC)}
+	if err := db.Create(&c).Error; err != nil {
+		t.Fatalf("create child: %v", err)
 	}
 	return c.ID
 }

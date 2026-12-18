@@ -58,7 +58,7 @@ func Run(cfg *config.Config) error {
 	childRepo := child.NewChildRepository(db)
 	childrenHandler := children.NewHandler(childRepo, userRepo, store)
 	classRepo := class.NewClassRepository(db)
-	classesHandler := classes.NewHandler(classRepo, store)
+	classesHandler := classes.NewHandler(classRepo, childRepo, store)
 
 	r := gin.Default()
 

@@ -10,6 +10,7 @@ import (
 	"school-money-posix/backend/internal/server/handlers"
 	"school-money-posix/backend/internal/server/middleware"
 	"school-money-posix/backend/internal/storage"
+	"school-money-posix/backend/internal/util"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -22,21 +23,28 @@ type classStore interface {
 	ListForUser(ctx context.Context, userID int64) ([]model.Class, error)
 	GetForUser(ctx context.Context, id, userID int64) (*model.Class, error)
 	RegenerateAccessCode(ctx context.Context, id int64) (*model.Class, error)
+	Join(ctx context.Context, childID, requestedByID int64, accessCode string) (*model.ClassMembership, error)
+}
+
+type childStore interface {
+	GetForParent(ctx context.Context, id, parentID int64) (*model.Child, error)
 }
 
 type Handler struct {
-	classes classStore
-	store   storage.Storage
+	classes  classStore
+	children childStore
+	store    storage.Storage
 }
 
-func NewHandler(classes classStore, store storage.Storage) *Handler {
-	return &Handler{classes: classes, store: store}
+func NewHandler(classes classStore, children childStore, store storage.Storage) *Handler {
+	return &Handler{classes: classes, children: children, store: store}
 }
 
 func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g := r.Group(basePath)
 	g.GET("", h.List)
 	g.POST("", h.Create)
+	g.POST("/join", h.Join)
 	g.GET("/:id", h.Get)
 	g.POST("/:id/access-code", h.RegenerateAccessCode)
 }
@@ -121,6 +129,50 @@ func (h *Handler) RegenerateAccessCode(ctx *gin.Context) {
 	ctx.JSON(http.StatusOK, NewClassResponse(c, userID, h.store))
 }
 
+func (h *Handler) Join(ctx *gin.Context) {
+	userID, ok := middleware.UserID(ctx)
+	if !ok {
+		handlers.Error(ctx, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	var req JoinClassRequest
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		handlers.Error(ctx, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	child, err := h.children.GetForParent(ctx.Request.Context(), req.ChildID, userID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		childNotFound(ctx)
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "get child", err)
+		return
+	}
+
+	membership, err := h.classes.Join(ctx.Request.Context(), child.ID, userID, util.NormalizeAccessCode(req.AccessCode))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		handlers.Error(ctx, http.StatusNotFound, "no class has this access code")
+		return
+	}
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		handlers.Error(ctx, http.StatusConflict, "child already belongs to a class or waits for approval")
+		return
+	}
+	if errors.Is(err, gorm.ErrForeignKeyViolated) {
+		childNotFound(ctx)
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "join class", err)
+		return
+	}
+
+	ctx.JSON(http.StatusCreated, NewJoinedClassResponse(membership))
+}
+
 func (h *Handler) classOfCurrentUser(ctx *gin.Context) (*model.Class, int64, bool) {
 	userID, ok := middleware.UserID(ctx)
 	if !ok {
@@ -148,4 +200,8 @@ func (h *Handler) classOfCurrentUser(ctx *gin.Context) (*model.Class, int64, boo
 
 func classNotFound(ctx *gin.Context) {
 	handlers.Error(ctx, http.StatusNotFound, "class not found")
+}
+
+func childNotFound(ctx *gin.Context) {
+	handlers.Error(ctx, http.StatusNotFound, "child not found")
 }

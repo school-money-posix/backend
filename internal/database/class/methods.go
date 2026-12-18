@@ -72,3 +72,27 @@ func (r *classRepository) RegenerateAccessCode(ctx context.Context, id int64) (*
 	}
 	return nil, errAccessCodeCollisions
 }
+
+func (r *classRepository) Join(ctx context.Context, childID, requestedByID int64, accessCode string) (*model.ClassMembership, error) {
+	var m model.ClassMembership
+	err := gorm.G[model.ClassMembership](r.db).Raw(`
+		INSERT INTO class_memberships (child_id, class_id, requested_by_id, requested_at, joined_at)
+		SELECT ?, id, ?, now(), CASE WHEN requires_approval THEN NULL ELSE now() END
+		FROM classes WHERE access_code = ?
+		RETURNING *`,
+		childID, requestedByID, accessCode,
+	).Scan(ctx, &m)
+	if err != nil {
+		return nil, err
+	}
+	if m.ClassID == 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+
+	c, err := r.get(ctx, m.ClassID)
+	if err != nil {
+		return nil, err
+	}
+	m.Class = *c
+	return &m, nil
+}

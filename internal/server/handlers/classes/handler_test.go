@@ -22,6 +22,7 @@ import (
 
 const (
 	classesPath    = "/classes"
+	zosiaID        = int64(10)
 	testStorageURL = "https://storage.test/"
 )
 
@@ -37,6 +38,7 @@ var (
 type fakeClasses struct {
 	err           error
 	regenerateErr error
+	joinErr       error
 	members       map[int64]bool
 	users         map[int64]model.User
 	classes       map[int64]*model.Class
@@ -109,6 +111,32 @@ func (f *fakeClasses) RegenerateAccessCode(_ context.Context, id int64) (*model.
 	return &cp, nil
 }
 
+func (f *fakeClasses) Join(_ context.Context, childID, requestedByID int64, accessCode string) (*model.ClassMembership, error) {
+	if f.joinErr != nil {
+		return nil, f.joinErr
+	}
+	for _, c := range f.classes {
+		if c.AccessCode != accessCode {
+			continue
+		}
+		m := model.ClassMembership{ChildID: childID, ClassID: c.ID, Class: *c, RequestedByID: requestedByID, RequestedAt: generatedAt}
+		if !c.RequiresApproval {
+			m.JoinedAt = &generatedAt
+		}
+		return &m, nil
+	}
+	return nil, gorm.ErrRecordNotFound
+}
+
+type fakeChildren map[int64]int64
+
+func (f fakeChildren) GetForParent(_ context.Context, id, parentID int64) (*model.Child, error) {
+	if f[id] != parentID {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return &model.Child{ID: id}, nil
+}
+
 type fakeStore struct {
 	storage.Storage
 }
@@ -121,7 +149,7 @@ func serve(t *testing.T, classes *fakeClasses, method, path, body string, userID
 	jwt := util.NewJWTManager([]byte("test-secret-of-at-least-32-bytes-long"), time.Minute)
 
 	r := gin.New()
-	NewHandler(classes, fakeStore{}).RegisterRoutes(r.Group("/", middleware.Auth(jwt)))
+	NewHandler(classes, fakeChildren{zosiaID: anna.ID}, fakeStore{}).RegisterRoutes(r.Group("/", middleware.Auth(jwt)))
 
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -358,6 +386,48 @@ func TestRegenerateAccessCodeRejected(t *testing.T) {
 			if code := classes.classes[1].AccessCode; code != "K7P3QX" {
 				t.Fatalf("access code = %q, want unchanged K7P3QX", code)
 			}
+		})
+	}
+}
+
+func TestJoinClass(t *testing.T) {
+	for status, requiresApproval := range map[string]bool{"pending": true, "active": false} {
+		t.Run(status, func(t *testing.T) {
+			classes := newClasses()
+			classes.add("3B", piotr).RequiresApproval = requiresApproval
+
+			got := decode[map[string]any](t, serve(t, classes, http.MethodPost, classesPath+"/join", `{"childId":10,"accessCode":"k7p-3qx"}`, anna.ID), http.StatusCreated)
+
+			assertJSON(t, got, map[string]any{"id": 1.0, "name": "3B", "school": "SP 12", "status": status})
+		})
+	}
+}
+
+func TestJoinClassRejected(t *testing.T) {
+	valid := `{"childId":10,"accessCode":"K7P-3QX"}`
+	tests := map[string]struct {
+		body    string
+		userID  int64
+		joinErr error
+		status  int
+	}{
+		"missing child":        {`{"accessCode":"K7P-3QX"}`, anna.ID, nil, http.StatusBadRequest},
+		"missing code":         {`{"childId":10}`, anna.ID, nil, http.StatusBadRequest},
+		"other user's child":   {valid, piotr.ID, nil, http.StatusNotFound},
+		"wrong code":           {`{"childId":10,"accessCode":"AAA-AAA"}`, anna.ID, nil, http.StatusNotFound},
+		"already in a class":   {valid, anna.ID, gorm.ErrDuplicatedKey, http.StatusConflict},
+		"child gone meanwhile": {valid, anna.ID, gorm.ErrForeignKeyViolated, http.StatusNotFound},
+		"store fails":          {valid, anna.ID, errors.New("db down"), http.StatusInternalServerError},
+		"unauthorized":         {valid, 0, nil, http.StatusUnauthorized},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			classes := newClasses()
+			classes.add("3B", piotr)
+			classes.joinErr = tt.joinErr
+
+			decode[map[string]any](t, serve(t, classes, http.MethodPost, classesPath+"/join", tt.body, tt.userID), tt.status)
 		})
 	}
 }

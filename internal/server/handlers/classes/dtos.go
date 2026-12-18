@@ -63,3 +63,19 @@ func NewClassResponse(c *model.Class, userID int64, store storage.Storage) Class
 	}
 	return resp
 }
+
+type JoinClassRequest struct {
+	ChildID    int64  `json:"childId" binding:"required"`
+	AccessCode string `json:"accessCode" binding:"required" example:"K7P-3QX"`
+}
+
+type JoinedClassResponse struct {
+	ID     int64                  `json:"id"`
+	Name   string                 `json:"name" example:"3B"`
+	School string                 `json:"school" example:"Szkoła Podstawowa nr 12 w Łodzi"`
+	Status model.MembershipStatus `json:"status" enums:"pending,active"`
+}
+
+func NewJoinedClassResponse(m *model.ClassMembership) JoinedClassResponse {
+	return JoinedClassResponse{ID: m.Class.ID, Name: m.Class.Name, School: m.Class.School, Status: m.Status()}
+}

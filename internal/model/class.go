@@ -12,4 +12,5 @@ type Class struct {
 	AccessCode            string    `gorm:"type:varchar(6);not null;uniqueIndex"`
 	AccessCodeGeneratedAt time.Time `gorm:"not null"`
 	CreatedAt             time.Time `gorm:"not null"`
+	Memberships           []ClassMembership
 }
