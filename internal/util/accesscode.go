@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"math/big"
+	"strings"
 )
 
 const (
@@ -23,6 +24,10 @@ func NewAccessCode() string {
 		code[i] = accessCodeAlphabet[n.Int64()]
 	}
 	return string(code)
+}
+
+func NormalizeAccessCode(s string) string {
+	return strings.ToUpper(strings.ReplaceAll(strings.Join(strings.Fields(s), ""), "-", ""))
 }
 
 func FormatAccessCode(code string) string {

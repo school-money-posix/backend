@@ -1,6 +1,7 @@
 package class_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -204,6 +205,201 @@ func TestRegenerateAccessCodeOfMissingClass(t *testing.T) {
 	}
 }
 
+func TestJoinFollowsRequiresApproval(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := class.NewClassRepository(db)
+	parent := createUser(t, db)
+
+	for _, requiresApproval := range []bool{true, false} {
+		c, err := repo.Create(t.Context(), parent, newClass("3B", requiresApproval))
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+
+		m, err := repo.Join(t.Context(), createChild(t, db), parent, c.AccessCode)
+		if err != nil {
+			t.Fatalf("Join: %v", err)
+		}
+		if m.Class.ID != c.ID || m.RequestedByID != parent || m.RequestedAt.IsZero() {
+			t.Fatalf("Join = %+v, want Class %d requested by User %d", m, c.ID, parent)
+		}
+		if pending := m.JoinedAt == nil; pending != requiresApproval {
+			t.Fatalf("Join pending = %v, want %v", pending, requiresApproval)
+		}
+	}
+}
+
+func TestJoinWithUnknownCode(t *testing.T) {
+	db := dbtest.DB(t)
+
+	_, err := class.NewClassRepository(db).Join(t.Context(), createChild(t, db), createUser(t, db), "AAAAAA")
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("Join error = %v, want %v", err, gorm.ErrRecordNotFound)
+	}
+}
+
+func TestChildJoinsOnlyOneClass(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := class.NewWithAccessCodes(db, "AAAAAA", "BBBBBB")
+	parent, child := createUser(t, db), createChild(t, db)
+	first := createClass(t, repo, parent, "3A")
+	createClass(t, repo, parent, "3B")
+	if _, err := repo.Join(t.Context(), child, parent, "AAAAAA"); err != nil {
+		t.Fatalf("Join: %v", err)
+	}
+
+	for _, code := range []string{"AAAAAA", "BBBBBB"} {
+		if _, err := repo.Join(t.Context(), child, parent, code); !errors.Is(err, gorm.ErrDuplicatedKey) {
+			t.Fatalf("second Join with %s error = %v, want %v", code, err, gorm.ErrDuplicatedKey)
+		}
+	}
+	if n := countWhere(t, db, "class_memberships", "child_id = ? AND class_id = ?", child, first); n != 1 {
+		t.Fatalf("memberships in the first class = %d, want 1", n)
+	}
+}
+
+func TestJoinWithMissingChild(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := class.NewWithAccessCodes(db, "AAAAAA")
+	parent := createUser(t, db)
+	createClass(t, repo, parent, "3B")
+
+	if _, err := repo.Join(t.Context(), 999, parent, "AAAAAA"); !errors.Is(err, gorm.ErrForeignKeyViolated) {
+		t.Fatalf("Join error = %v, want %v", err, gorm.ErrForeignKeyViolated)
+	}
+}
+
+func TestParentSeesClassesOfTheirChildren(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := class.NewWithAccessCodes(db, "AAAAAA", "BBBBBB", "CCCCCC")
+	treasurer, parent, stranger := createUser(t, db), createUser(t, db), createUser(t, db)
+	open, err := repo.Create(t.Context(), treasurer, newClass("3B", false))
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	gated := createClass(t, repo, treasurer, "1A")
+	createClass(t, repo, treasurer, "2C")
+	ann, ben := createChild(t, db, parent), createChild(t, db, parent)
+	join(t, repo, ann, parent, "AAAAAA")
+	join(t, repo, createChild(t, db, stranger), stranger, "AAAAAA")
+	join(t, repo, ben, parent, "BBBBBB")
+
+	list, err := repo.ListForUser(t.Context(), parent)
+	if err != nil {
+		t.Fatalf("ListForUser: %v", err)
+	}
+	if len(list) != 2 || list[0].ID != open.ID || list[1].ID != gated {
+		t.Fatalf("ListForUser = %+v, want Classes %d and %d", list, open.ID, gated)
+	}
+	if list[0].ChildrenCount != 2 || list[1].ChildrenCount != 0 {
+		t.Fatalf("ChildrenCount = %d and %d, want 2 and 0 without the pending child", list[0].ChildrenCount, list[1].ChildrenCount)
+	}
+	for i, want := range []int64{ann, ben} {
+		if m := list[i].Memberships; len(m) != 1 || m[0].Child.ID != want {
+			t.Fatalf("Memberships of Class %d = %+v, want only own Child %d", list[i].ID, m, want)
+		}
+	}
+
+	got, err := repo.GetForUser(t.Context(), open.ID, parent)
+	if err != nil {
+		t.Fatalf("GetForUser: %v", err)
+	}
+	if got.ChildrenCount != 2 || len(got.Memberships) != 1 {
+		t.Fatalf("GetForUser = %+v, want 2 children, 1 of them own", got)
+	}
+	if _, err := repo.GetForUser(t.Context(), gated, parent); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("GetForUser of a pending Class error = %v, want %v", err, gorm.ErrRecordNotFound)
+	}
+}
+
+func TestJoinRequests(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := class.NewWithAccessCodes(db, "AAAAAA", "BBBBBB")
+	treasurer, parent := createUser(t, db), createUser(t, db)
+	first, other := createClass(t, repo, treasurer, "3B"), createClass(t, repo, treasurer, "1A")
+	ann, ben, eve := createChild(t, db, parent), createChild(t, db, parent), createChild(t, db, parent)
+	join(t, repo, ben, parent, "AAAAAA")
+	join(t, repo, ann, parent, "AAAAAA")
+	join(t, repo, eve, parent, "BBBBBB")
+
+	list, err := repo.ListJoinRequests(t.Context(), first)
+	if err != nil {
+		t.Fatalf("ListJoinRequests: %v", err)
+	}
+	if len(list) != 2 || list[0].Child.ID != ben || list[1].Child.ID != ann || list[0].RequestedBy.ID != parent {
+		t.Fatalf("ListJoinRequests = %+v, want Children %d and %d requested by User %d", list, ben, ann, parent)
+	}
+
+	if err := repo.ApproveJoinRequest(t.Context(), first, ann); err != nil {
+		t.Fatalf("ApproveJoinRequest: %v", err)
+	}
+	if err := repo.RejectJoinRequest(t.Context(), first, ben); err != nil {
+		t.Fatalf("RejectJoinRequest: %v", err)
+	}
+
+	decisions := map[string]func(ctx context.Context, classID, childID int64) error{
+		"approve": repo.ApproveJoinRequest,
+		"reject":  repo.RejectJoinRequest,
+	}
+	for name, decide := range decisions {
+		for _, id := range []int64{ann, ben, eve} {
+			if err := decide(t.Context(), first, id); !errors.Is(err, gorm.ErrRecordNotFound) {
+				t.Fatalf("%s of Child %d without a request in this Class error = %v, want %v", name, id, err, gorm.ErrRecordNotFound)
+			}
+		}
+	}
+	if n := countWhere(t, db, "class_memberships", "class_id = ? AND child_id = ? AND joined_at IS NOT NULL", first, ann); n != 1 {
+		t.Fatalf("approved memberships = %d, want 1", n)
+	}
+	if n := countWhere(t, db, "class_memberships", "class_id = ? AND child_id = ? AND joined_at IS NULL", other, eve); n != 1 {
+		t.Fatalf("requests in the other Class = %d, want 1", n)
+	}
+
+	join(t, repo, ben, parent, "AAAAAA")
+}
+
+func TestClassChildren(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := class.NewWithAccessCodes(db, "AAAAAA", "BBBBBB")
+	treasurer, alice, bob := createUser(t, db), createUser(t, db), createUser(t, db)
+	first, other := createClass(t, repo, treasurer, "3B"), createClass(t, repo, treasurer, "1A")
+	ann, ben, eve := createChild(t, db, bob, alice), createChild(t, db, bob), createChild(t, db, bob)
+	join(t, repo, ann, alice, "AAAAAA")
+	join(t, repo, ben, bob, "AAAAAA")
+	join(t, repo, eve, bob, "AAAAAA")
+	for _, id := range []int64{ben, ann} {
+		if err := repo.ApproveJoinRequest(t.Context(), first, id); err != nil {
+			t.Fatalf("ApproveJoinRequest: %v", err)
+		}
+	}
+
+	list, err := repo.ListChildren(t.Context(), first)
+	if err != nil {
+		t.Fatalf("ListChildren: %v", err)
+	}
+	if len(list) != 2 || list[0].Child.ID != ben || list[1].Child.ID != ann {
+		t.Fatalf("ListChildren = %+v, want Children %d and %d without the pending one", list, ben, ann)
+	}
+	if p := list[1].Child.Parents; len(p) != 2 || p[0].ID != alice || p[1].ID != bob {
+		t.Fatalf("Parents = %+v, want Users %d and %d", p, alice, bob)
+	}
+
+	if err := repo.RemoveChild(t.Context(), other, ann); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("RemoveChild from another Class error = %v, want %v", err, gorm.ErrRecordNotFound)
+	}
+	for name, id := range map[string]int64{"member": ann, "pending": eve} {
+		if err := repo.RemoveChild(t.Context(), first, id); err != nil {
+			t.Fatalf("RemoveChild of a %s Child: %v", name, err)
+		}
+	}
+	if n := countWhere(t, db, "class_memberships", "child_id <> ?", ben); n != 0 {
+		t.Fatalf("memberships of removed Children = %d, want 0", n)
+	}
+	if n := count(t, db, "children"); n != 3 {
+		t.Fatalf("children after RemoveChild = %d, want 3", n)
+	}
+}
+
 var users int
 
 func createUser(t *testing.T, db *gorm.DB) int64 {
@@ -221,6 +417,25 @@ func createClass(t *testing.T, repo class.ClassRepository, treasurer int64, name
 	c, err := repo.Create(t.Context(), treasurer, newClass(name, true))
 	if err != nil {
 		t.Fatalf("create class: %v", err)
+	}
+	return c.ID
+}
+
+func join(t *testing.T, repo class.ClassRepository, childID, userID int64, code string) {
+	t.Helper()
+	if _, err := repo.Join(t.Context(), childID, userID, code); err != nil {
+		t.Fatalf("join class: %v", err)
+	}
+}
+
+func createChild(t *testing.T, db *gorm.DB, parents ...int64) int64 {
+	t.Helper()
+	c := model.Child{FirstName: "Ann", LastName: "Smith", BirthDate: time.Date(2018, 5, 1, 0, 0, 0, 0, time.UTC)}
+	for _, id := range parents {
+		c.Parents = append(c.Parents, model.User{ID: id})
+	}
+	if err := db.Omit("Parents.*").Create(&c).Error; err != nil {
+		t.Fatalf("create child: %v", err)
 	}
 	return c.ID
 }

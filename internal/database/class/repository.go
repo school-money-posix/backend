@@ -14,6 +14,12 @@ type ClassRepository interface {
 	ListForUser(ctx context.Context, userID int64) ([]model.Class, error)
 	GetForUser(ctx context.Context, id, userID int64) (*model.Class, error)
 	RegenerateAccessCode(ctx context.Context, id int64) (*model.Class, error)
+	Join(ctx context.Context, childID, requestedByID int64, accessCode string) (*model.ClassMembership, error)
+	ListJoinRequests(ctx context.Context, classID int64) ([]model.ClassMembership, error)
+	ApproveJoinRequest(ctx context.Context, classID, childID int64) error
+	RejectJoinRequest(ctx context.Context, classID, childID int64) error
+	ListChildren(ctx context.Context, classID int64) ([]model.ClassMembership, error)
+	RemoveChild(ctx context.Context, classID, childID int64) error
 }
 
 type classRepository struct {

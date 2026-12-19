@@ -37,7 +37,17 @@ Login and signup set an `access_token` cookie (short-lived) and a `refresh_token
 
 Every class gets a 6-character access code that the treasurer passes to parents outside the app. Codes use digits and capital letters without the look-alikes `0`, `O`, `1`, `I` and `L`, are stored without a dash and returned as `K7P-3QX`. Only the treasurer sees `accessCode` and `accessCodeGeneratedAt`; for anyone else they are left out of the response. `POST /classes/{id}/access-code` gives the class a new code, and the old one stops working at once; a member who isn't the treasurer gets `403`.
 
-`GET /classes` lists the classes of the current user and `GET /classes/{id}` returns one of them; a class the user doesn't belong to returns `404`. For now a user belongs only to the classes they are treasurer of. Classes their children join will be added with class membership.
+`GET /classes` lists the classes of the current user and `GET /classes/{id}` returns one of them. A user belongs to the classes they are treasurer of and the classes their children are in; any other class returns `404`. `myChildren` has the user's own children with their `status`, and `childrenCount` counts only approved children.
+
+### Class membership
+
+`POST /classes/join` takes a child of the current user and an access code, in any case and with or without the dash. If the class requires approval, the child is `pending` until the treasurer decides; otherwise it is `active` at once. A child has at most one class or pending request, so joining again returns `409`. The class of a child is in the `class` field of the `/children` responses.
+
+`GET /classes/{id}/join-requests` lists the pending children. The treasurer accepts one with `POST /classes/{id}/join-requests/{childId}/approve` and rejects one with `DELETE /classes/{id}/join-requests/{childId}`; a rejected child can ask again. Until a child is approved, its parents see the class in `GET /classes`, but `GET /classes/{id}` returns `404`.
+
+`GET /classes/{id}/children` lists the approved children with their birth dates and their parents' e-mails, and everyone in the class can see it. `DELETE /classes/{id}/children/{childId}` takes a child out of the class. The treasurer can remove any child, a parent only their own, which also withdraws a pending request.
+
+A child that is in a class can't be deleted (`409`) until it is removed from the class. Deleting a pending child deletes its request too.
 
 ### Ledger
 

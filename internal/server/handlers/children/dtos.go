@@ -7,6 +7,7 @@ import (
 
 	"school-money-posix/backend/internal/model"
 	"school-money-posix/backend/internal/server/handlers/avatar"
+	"school-money-posix/backend/internal/server/handlers/classes"
 	"school-money-posix/backend/internal/storage"
 )
 
@@ -45,12 +46,13 @@ type ParentResponse struct {
 }
 
 type ChildResponse struct {
-	ID        int64            `json:"id"`
-	FirstName string           `json:"firstName"`
-	LastName  string           `json:"lastName"`
-	BirthDate string           `json:"birthDate" example:"2017-03-09"`
-	AvatarURL *string          `json:"avatarUrl"`
-	Parents   []ParentResponse `json:"parents,omitempty"`
+	ID        int64                        `json:"id"`
+	FirstName string                       `json:"firstName"`
+	LastName  string                       `json:"lastName"`
+	BirthDate string                       `json:"birthDate" example:"2017-03-09"`
+	AvatarURL *string                      `json:"avatarUrl"`
+	Class     *classes.JoinedClassResponse `json:"class"`
+	Parents   []ParentResponse             `json:"parents,omitempty"`
 }
 
 func NewChildResponse(c *model.Child, store storage.Storage) ChildResponse {
@@ -60,6 +62,10 @@ func NewChildResponse(c *model.Child, store storage.Storage) ChildResponse {
 		LastName:  c.LastName,
 		BirthDate: c.BirthDate.Format(time.DateOnly),
 		AvatarURL: avatar.URL(store, c.AvatarID),
+	}
+	if c.Membership != nil {
+		class := classes.NewJoinedClassResponse(c.Membership)
+		resp.Class = &class
 	}
 	for _, p := range c.Parents {
 		resp.Parents = append(resp.Parents, ParentResponse{

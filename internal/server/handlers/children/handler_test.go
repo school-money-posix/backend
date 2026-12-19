@@ -93,6 +93,9 @@ func (f *fakeChildren) Delete(_ context.Context, id int64) (*string, error) {
 	if !ok {
 		return nil, gorm.ErrRecordNotFound
 	}
+	if c.Membership != nil && c.Membership.Status() == model.MembershipStatusActive {
+		return nil, gorm.ErrForeignKeyViolated
+	}
 	delete(f.children, id)
 	return c.AvatarID, nil
 }
@@ -207,7 +210,7 @@ func TestCreateChild(t *testing.T) {
 	got := decode[map[string]any](t, serve(t, children, http.MethodPost, childrenPath, body, anna.ID), http.StatusCreated)
 
 	want := map[string]any{
-		"id": 1.0, "firstName": "Ola", "lastName": "Nowak", "birthDate": "2017-03-09", "avatarUrl": nil,
+		"id": 1.0, "firstName": "Ola", "lastName": "Nowak", "birthDate": "2017-03-09", "avatarUrl": nil, "class": nil,
 		"parents": []any{map[string]any{"id": 1.0, "firstName": "Anna", "lastName": "Nowak", "avatarUrl": nil}},
 	}
 	assertJSON(t, got, want)
@@ -265,16 +268,17 @@ func TestCreateChildTrimsNames(t *testing.T) {
 
 func TestListChildren(t *testing.T) {
 	children := newChildren()
+	membership := &model.ClassMembership{Class: model.Class{ID: 5, Name: "3B", School: "SP 12"}}
 	avatarID := "ola"
 	children.add(model.Child{FirstName: "Ola", LastName: "Nowak", BirthDate: time.Date(2017, 3, 9, 0, 0, 0, 0, time.UTC), AvatarID: &avatarID}, anna, piotr)
 	children.add(model.Child{FirstName: "Jan", LastName: "Kowalski", BirthDate: time.Date(2016, 1, 2, 0, 0, 0, 0, time.UTC)}, piotr)
-	children.add(model.Child{FirstName: "Ewa", LastName: "Nowak", BirthDate: time.Date(2019, 12, 31, 0, 0, 0, 0, time.UTC)}, anna)
+	children.add(model.Child{FirstName: "Ewa", LastName: "Nowak", BirthDate: time.Date(2019, 12, 31, 0, 0, 0, 0, time.UTC), Membership: membership}, anna)
 
 	got := decode[[]map[string]any](t, serve(t, children, http.MethodGet, childrenPath, "", anna.ID), http.StatusOK)
 
 	want := []map[string]any{
-		{"id": 1.0, "firstName": "Ola", "lastName": "Nowak", "birthDate": "2017-03-09", "avatarUrl": testStorageURL + "avatars/ola"},
-		{"id": 3.0, "firstName": "Ewa", "lastName": "Nowak", "birthDate": "2019-12-31", "avatarUrl": nil},
+		{"id": 1.0, "firstName": "Ola", "lastName": "Nowak", "birthDate": "2017-03-09", "avatarUrl": testStorageURL + "avatars/ola", "class": nil},
+		{"id": 3.0, "firstName": "Ewa", "lastName": "Nowak", "birthDate": "2019-12-31", "avatarUrl": nil, "class": map[string]any{"id": 5.0, "name": "3B", "school": "SP 12", "status": "pending"}},
 	}
 	assertJSON(t, got, want)
 }
@@ -297,7 +301,7 @@ func TestGetChild(t *testing.T) {
 	got := decode[map[string]any](t, serve(t, children, http.MethodGet, childrenPath+"/1", "", piotr.ID), http.StatusOK)
 
 	want := map[string]any{
-		"id": 1.0, "firstName": "Ola", "lastName": "Nowak", "birthDate": "2017-03-09", "avatarUrl": nil,
+		"id": 1.0, "firstName": "Ola", "lastName": "Nowak", "birthDate": "2017-03-09", "avatarUrl": nil, "class": nil,
 		"parents": []any{
 			map[string]any{"id": 1.0, "firstName": "Anna", "lastName": "Nowak", "avatarUrl": nil},
 			map[string]any{"id": 2.0, "firstName": "Piotr", "lastName": "Nowak", "avatarUrl": testStorageURL + "avatars/piotr"},
@@ -344,7 +348,7 @@ func TestUpdateChild(t *testing.T) {
 	got := decode[map[string]any](t, serve(t, children, http.MethodPut, childrenPath+"/1", body, piotr.ID), http.StatusOK)
 
 	want := map[string]any{
-		"id": 1.0, "firstName": "Aleksandra", "lastName": "Nowak-Kowalska", "birthDate": "2017-03-10", "avatarUrl": nil,
+		"id": 1.0, "firstName": "Aleksandra", "lastName": "Nowak-Kowalska", "birthDate": "2017-03-10", "avatarUrl": nil, "class": nil,
 		"parents": []any{
 			map[string]any{"id": 1.0, "firstName": "Anna", "lastName": "Nowak", "avatarUrl": nil},
 			map[string]any{"id": 2.0, "firstName": "Piotr", "lastName": "Nowak", "avatarUrl": nil},
@@ -423,13 +427,15 @@ func TestDeleteChild(t *testing.T) {
 
 func TestDeleteChildRejected(t *testing.T) {
 	children := newChildren()
-	children.add(model.Child{FirstName: "Jan", LastName: "Kowalski", BirthDate: time.Date(2016, 1, 2, 0, 0, 0, 0, time.UTC)}, piotr)
+	joinedAt := time.Now()
+	children.add(model.Child{FirstName: "Jan", LastName: "Kowalski", BirthDate: time.Date(2016, 1, 2, 0, 0, 0, 0, time.UTC), Membership: &model.ClassMembership{JoinedAt: &joinedAt}}, piotr)
 
 	tests := map[string]struct {
 		path   string
 		userID int64
 		status int
 	}{
+		"in a class":    {childrenPath + "/1", piotr.ID, http.StatusConflict},
 		"not a parent":  {childrenPath + "/1", anna.ID, http.StatusNotFound},
 		"missing child": {childrenPath + "/99", piotr.ID, http.StatusNotFound},
 		"unauthorized":  {childrenPath + "/1", 0, http.StatusUnauthorized},
