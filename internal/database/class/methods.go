@@ -1,0 +1,74 @@
+package class
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"school-money-posix/backend/internal/model"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+const maxAccessCodeAttempts = 5
+
+var errAccessCodeCollisions = fmt.Errorf("no unique access code after %d attempts", maxAccessCodeAttempts)
+
+func (r *classRepository) Create(ctx context.Context, treasurerID int64, c model.Class) (*model.Class, error) {
+	c.TreasurerID = treasurerID
+	for range maxAccessCodeAttempts {
+		c.AccessCode = r.newAccessCode()
+		c.AccessCodeGeneratedAt = time.Now()
+		result := gorm.WithResult()
+		if err := gorm.G[model.Class](r.db, clause.OnConflict{DoNothing: true}, result).Create(ctx, &c); err != nil {
+			return nil, err
+		}
+		if result.RowsAffected == 1 {
+			return r.get(ctx, c.ID)
+		}
+	}
+	return nil, errAccessCodeCollisions
+}
+
+func (r *classRepository) get(ctx context.Context, id int64) (*model.Class, error) {
+	c, err := gorm.G[model.Class](r.db).Preload("Treasurer", nil).Where("id = ?", id).First(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+func (r *classRepository) ListForUser(ctx context.Context, userID int64) ([]model.Class, error) {
+	return gorm.G[model.Class](r.db).Preload("Treasurer", nil).Where("treasurer_id = ?", userID).Order("id").Find(ctx)
+}
+
+func (r *classRepository) GetForUser(ctx context.Context, id, userID int64) (*model.Class, error) {
+	c, err := gorm.G[model.Class](r.db).Preload("Treasurer", nil).Where("id = ? AND treasurer_id = ?", id, userID).First(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+func (r *classRepository) RegenerateAccessCode(ctx context.Context, id int64) (*model.Class, error) {
+	for range maxAccessCodeAttempts {
+		var updated model.Class
+		err := gorm.G[model.Class](r.db).Raw(
+			"UPDATE classes SET access_code = ?, access_code_generated_at = ? WHERE id = ? RETURNING *",
+			r.newAccessCode(), time.Now(), id,
+		).Scan(ctx, &updated)
+		if errors.Is(err, gorm.ErrDuplicatedKey) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if updated.ID == 0 {
+			return nil, gorm.ErrRecordNotFound
+		}
+		return &updated, nil
+	}
+	return nil, errAccessCodeCollisions
+}

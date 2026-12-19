@@ -1,0 +1,151 @@
+package classes
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+
+	"school-money-posix/backend/internal/model"
+	"school-money-posix/backend/internal/server/handlers"
+	"school-money-posix/backend/internal/server/middleware"
+	"school-money-posix/backend/internal/storage"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+const basePath = "/classes"
+
+type classStore interface {
+	Create(ctx context.Context, treasurerID int64, c model.Class) (*model.Class, error)
+	ListForUser(ctx context.Context, userID int64) ([]model.Class, error)
+	GetForUser(ctx context.Context, id, userID int64) (*model.Class, error)
+	RegenerateAccessCode(ctx context.Context, id int64) (*model.Class, error)
+}
+
+type Handler struct {
+	classes classStore
+	store   storage.Storage
+}
+
+func NewHandler(classes classStore, store storage.Storage) *Handler {
+	return &Handler{classes: classes, store: store}
+}
+
+func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
+	g := r.Group(basePath)
+	g.GET("", h.List)
+	g.POST("", h.Create)
+	g.GET("/:id", h.Get)
+	g.POST("/:id/access-code", h.RegenerateAccessCode)
+}
+
+func (h *Handler) Create(ctx *gin.Context) {
+	userID, ok := middleware.UserID(ctx)
+	if !ok {
+		handlers.Error(ctx, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	var req CreateClassRequest
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		handlers.Error(ctx, http.StatusBadRequest, err.Error())
+		return
+	}
+	newClass, err := req.toClass()
+	if err != nil {
+		handlers.Error(ctx, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	created, err := h.classes.Create(ctx.Request.Context(), userID, newClass)
+	if err != nil {
+		handlers.InternalError(ctx, "create class", err)
+		return
+	}
+
+	ctx.JSON(http.StatusCreated, NewClassResponse(created, userID, h.store))
+}
+
+func (h *Handler) List(ctx *gin.Context) {
+	userID, ok := middleware.UserID(ctx)
+	if !ok {
+		handlers.Error(ctx, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	list, err := h.classes.ListForUser(ctx.Request.Context(), userID)
+	if err != nil {
+		handlers.InternalError(ctx, "list classes", err)
+		return
+	}
+
+	resp := make([]ClassResponse, 0, len(list))
+	for i := range list {
+		resp = append(resp, NewClassResponse(&list[i], userID, h.store))
+	}
+	ctx.JSON(http.StatusOK, resp)
+}
+
+func (h *Handler) Get(ctx *gin.Context) {
+	c, userID, ok := h.classOfCurrentUser(ctx)
+	if !ok {
+		return
+	}
+
+	ctx.JSON(http.StatusOK, NewClassResponse(c, userID, h.store))
+}
+
+func (h *Handler) RegenerateAccessCode(ctx *gin.Context) {
+	c, userID, ok := h.classOfCurrentUser(ctx)
+	if !ok {
+		return
+	}
+	if c.TreasurerID != userID {
+		handlers.Error(ctx, http.StatusForbidden, "only the treasurer can change the access code")
+		return
+	}
+
+	updated, err := h.classes.RegenerateAccessCode(ctx.Request.Context(), c.ID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		classNotFound(ctx)
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "regenerate access code", err)
+		return
+	}
+	c.AccessCode, c.AccessCodeGeneratedAt = updated.AccessCode, updated.AccessCodeGeneratedAt
+
+	ctx.JSON(http.StatusOK, NewClassResponse(c, userID, h.store))
+}
+
+func (h *Handler) classOfCurrentUser(ctx *gin.Context) (*model.Class, int64, bool) {
+	userID, ok := middleware.UserID(ctx)
+	if !ok {
+		handlers.Error(ctx, http.StatusUnauthorized, "unauthorized")
+		return nil, 0, false
+	}
+
+	id, err := strconv.ParseInt(ctx.Param("id"), 10, 64)
+	if err != nil {
+		classNotFound(ctx)
+		return nil, 0, false
+	}
+
+	c, err := h.classes.GetForUser(ctx.Request.Context(), id, userID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		classNotFound(ctx)
+		return nil, 0, false
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "get class", err)
+		return nil, 0, false
+	}
+	return c, userID, true
+}
+
+func classNotFound(ctx *gin.Context) {
+	handlers.Error(ctx, http.StatusNotFound, "class not found")
+}
