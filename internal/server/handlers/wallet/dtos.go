@@ -85,6 +85,7 @@ func newTransactionsResponse(page *wallet.Transactions) TransactionsResponse {
 }
 
 type TransactionsQuery struct {
-	Limit  int `form:"limit,default=20" binding:"min=1,max=100"`
-	Offset int `form:"offset" binding:"min=0"`
+	Limit     int    `form:"limit,default=20" binding:"min=1,max=100"`
+	Offset    int    `form:"offset" binding:"min=0"`
+	Direction string `form:"direction" binding:"omitempty,oneof=in out"`
 }

@@ -42,12 +42,12 @@ func (r *walletRepository) WithdrawToPayoutAccount(ctx context.Context, userID, 
 	return ledger.New(r.db).Withdraw(ctx, accountID, amount, title)
 }
 
-func (r *walletRepository) ListTransactions(ctx context.Context, userID int64, limit, offset int) (*Transactions, error) {
+func (r *walletRepository) ListTransactions(ctx context.Context, userID int64, direction ledger.Direction, limit, offset int) (*Transactions, error) {
 	accountID, err := r.accountID(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	items, total, err := ledger.New(r.db).ListTransfers(ctx, accountID, limit, offset)
+	items, total, err := ledger.New(r.db).ListTransfers(ctx, accountID, direction, limit, offset)
 	if err != nil {
 		return nil, err
 	}

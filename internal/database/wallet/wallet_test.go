@@ -126,7 +126,7 @@ func TestListTransactions(t *testing.T) {
 		t.Fatalf("Deposit for another user: %v", err)
 	}
 
-	page, err := w.ListTransactions(t.Context(), anna, 2, 0)
+	page, err := w.ListTransactions(t.Context(), anna, ledger.DirectionAny, 2, 0)
 	if err != nil {
 		t.Fatalf("ListTransactions: %v", err)
 	}
@@ -134,7 +134,15 @@ func TestListTransactions(t *testing.T) {
 		t.Fatalf("first page = %d total, %+v, want the 2 newest of 4", page.Total, page.Items)
 	}
 
-	page, err = w.ListTransactions(t.Context(), anna, 2, 2)
+	outgoing, err := w.ListTransactions(t.Context(), anna, ledger.DirectionOut, 10, 0)
+	if err != nil {
+		t.Fatalf("ListTransactions outgoing: %v", err)
+	}
+	if outgoing.Total != 1 || len(outgoing.Items) != 1 || outgoing.Items[0].Title != "four" {
+		t.Fatalf("outgoing = %d total, %+v, want only four", outgoing.Total, outgoing.Items)
+	}
+
+	page, err = w.ListTransactions(t.Context(), anna, ledger.DirectionAny, 2, 2)
 	if err != nil {
 		t.Fatalf("ListTransactions page 2: %v", err)
 	}
@@ -145,7 +153,7 @@ func TestListTransactions(t *testing.T) {
 
 func TestListTransactionsEmpty(t *testing.T) {
 	db := dbtest.DB(t)
-	page, err := wallet.NewWalletRepository(db).ListTransactions(t.Context(), newUser(t, db, "anna@example.com"), 20, 0)
+	page, err := wallet.NewWalletRepository(db).ListTransactions(t.Context(), newUser(t, db, "anna@example.com"), ledger.DirectionAny, 20, 0)
 	if err != nil {
 		t.Fatalf("ListTransactions: %v", err)
 	}

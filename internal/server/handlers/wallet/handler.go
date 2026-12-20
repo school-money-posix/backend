@@ -21,7 +21,7 @@ type walletStore interface {
 	Get(ctx context.Context, userID int64) (*model.Account, error)
 	Deposit(ctx context.Context, userID, amount int64, title string) (*model.Transfer, error)
 	WithdrawToPayoutAccount(ctx context.Context, userID, amount int64, title string) (*model.Transfer, error)
-	ListTransactions(ctx context.Context, userID int64, limit, offset int) (*wallet.Transactions, error)
+	ListTransactions(ctx context.Context, userID int64, direction ledger.Direction, limit, offset int) (*wallet.Transactions, error)
 }
 
 type Handler struct {
@@ -123,6 +123,7 @@ func (h *Handler) ExternalTransfer(ctx *gin.Context) {
 
 // @Tags wallet
 // @Param limit query int false "page size" default(20) minimum(1) maximum(100)
+// @Param direction query string false "only incoming or outgoing transactions" Enums(in, out)
 // @Param offset query int false "number of transactions to skip" default(0) minimum(0)
 // @Success 200 {object} TransactionsResponse
 // @Failure 400,401,404,500 {object} handlers.ErrorResponse
@@ -140,7 +141,7 @@ func (h *Handler) ListTransactions(ctx *gin.Context) {
 		return
 	}
 
-	page, err := h.wallets.ListTransactions(ctx.Request.Context(), userID, query.Limit, query.Offset)
+	page, err := h.wallets.ListTransactions(ctx.Request.Context(), userID, ledger.Direction(query.Direction), query.Limit, query.Offset)
 	if h.failed(ctx, "list transactions", err) {
 		return
 	}

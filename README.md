@@ -65,7 +65,7 @@ Every user has a wallet, which is a ledger account whose ID is stored in `users.
 
 `POST /wallet/external-transfer` takes money out of the wallet to the payout account saved in the profile. It takes an `amount` of at least 100 (1,00 zł) and an optional `title` of up to 140 characters; without a title it is "Wypłata z portfela SchoolMoney". It returns `409` when the user has no payout account and `422` when the balance is too low. The money leaves the wallet immediately; it is not held for a business day as the design says.
 
-`GET /wallet/transactions` lists the transactions of the wallet, newest first, with `limit` (1 to 100, default 20) and `offset`. Each item has its `kind` (`deposit`, `withdrawal` or `transfer`), a `direction` (`in` or `out`), the `amount`, the `title` and `createdAt`; `total` is the number of all transactions.
+`GET /wallet/transactions` lists the transactions of the wallet, newest first, with `limit` (1 to 100, default 20), `offset` and an optional `direction` (`in` or `out`) that keeps only incoming or outgoing money. Each item has its `kind` (`deposit`, `withdrawal` or `transfer`), a `direction` (`in` or `out`), the `amount`, the `title` and `createdAt`; `total` is the number of all transactions.
 
 ### Tests
 

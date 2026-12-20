@@ -37,6 +37,7 @@ type fakeWallets struct {
 	page      wallet.Transactions
 	limit     int
 	offset    int
+	direction ledger.Direction
 }
 
 func newWallets() *fakeWallets {
@@ -73,11 +74,11 @@ func (f *fakeWallets) WithdrawToPayoutAccount(_ context.Context, _, amount int64
 	return &t, nil
 }
 
-func (f *fakeWallets) ListTransactions(_ context.Context, _ int64, limit, offset int) (*wallet.Transactions, error) {
+func (f *fakeWallets) ListTransactions(_ context.Context, _ int64, direction ledger.Direction, limit, offset int) (*wallet.Transactions, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	f.limit, f.offset = limit, offset
+	f.limit, f.offset, f.direction = limit, offset, direction
 	return &f.page, nil
 }
 
@@ -196,15 +197,15 @@ func TestListTransactions(t *testing.T) {
 		{ID: 1, ToAccountID: &in, Amount: 100, Kind: model.TransferKindDeposit, Title: "Top-up with BLIK", CreatedAt: createdAt},
 	}}
 
-	rec := serve(t, wallets, http.MethodGet, "/wallet/transactions?limit=10&offset=5", "", annaID)
+	rec := serve(t, wallets, http.MethodGet, "/wallet/transactions?limit=10&offset=5&direction=out", "", annaID)
 	got := decode[TransactionsResponse](t, rec, http.StatusOK)
 	assertJSON(t, got, TransactionsResponse{Total: 3, Items: []TransactionResponse{
 		{ID: 3, Kind: model.TransferKindTransfer, Direction: "out", Amount: 300, Title: "Class trip", CreatedAt: createdAt},
 		{ID: 2, Kind: model.TransferKindWithdrawal, Direction: "out", Amount: 200, Title: "Wypłata", CreatedAt: createdAt},
 		{ID: 1, Kind: model.TransferKindDeposit, Direction: "in", Amount: 100, Title: "Top-up with BLIK", CreatedAt: createdAt},
 	}})
-	if wallets.limit != 10 || wallets.offset != 5 {
-		t.Fatalf("limit/offset = %d/%d, want 10/5", wallets.limit, wallets.offset)
+	if wallets.limit != 10 || wallets.offset != 5 || wallets.direction != ledger.DirectionOut {
+		t.Fatalf("limit/offset/direction = %d/%d/%q, want 10/5/out", wallets.limit, wallets.offset, wallets.direction)
 	}
 }
 
@@ -214,13 +215,13 @@ func TestListTransactionsDefaultsAndEmpty(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"items":[]`) {
 		t.Fatalf("response = %d %s, want 200 with an empty items list", rec.Code, rec.Body.String())
 	}
-	if wallets.limit != 20 || wallets.offset != 0 {
-		t.Fatalf("limit/offset = %d/%d, want 20/0", wallets.limit, wallets.offset)
+	if wallets.limit != 20 || wallets.offset != 0 || wallets.direction != ledger.DirectionAny {
+		t.Fatalf("limit/offset/direction = %d/%d/%q, want 20/0/any", wallets.limit, wallets.offset, wallets.direction)
 	}
 }
 
 func TestListTransactionsRejectsBadPaging(t *testing.T) {
-	for _, query := range []string{"limit=0", "limit=101", "offset=-1", "limit=abc"} {
+	for _, query := range []string{"limit=0", "limit=101", "offset=-1", "limit=abc", "direction=sideways"} {
 		if rec := serve(t, newWallets(), http.MethodGet, "/wallet/transactions?"+query, "", annaID); rec.Code != http.StatusBadRequest {
 			t.Errorf("?%s status = %d, want 400", query, rec.Code)
 		}
