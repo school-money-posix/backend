@@ -57,6 +57,16 @@ Money only moves through `Transfer`, `Deposit` and `Withdraw`, and every movemen
 
 To move money together with other writes, use the ledger inside your transaction: `db.Transaction(func(tx *gorm.DB) error { l := ledger.New(tx); ... })`. If the transaction rolls back, its transfers roll back too. A transfer that fails inside it is undone on its own (it runs in a savepoint), so the transaction can carry on.
 
+### Wallet
+
+Every user has a wallet, which is a ledger account whose ID is stored in `users.wallet_account_id`. The account is opened together with the user in one transaction, so a failed signup leaves no account behind. A user that was created before wallets existed gets the account the first time they call any `/wallet` endpoint. All amounts are whole grosze (`10000` is 100,00 zł).
+
+`GET /wallet` returns the `iban` and the `balance`. `POST /wallet/top-up` takes an `amount` (1 to 10000000) and a `method` (`blik`, `card` or `transfer`) and adds the money at once, because payments are simulated. The transaction is titled "Wallet top-up" and the method (`BLIK`, `Card` or `Bank transfer`) is its `details`.
+
+`POST /wallet/external-transfer` takes money out of the wallet to the payout account saved in the profile. It takes an `amount` of at least 100 (1,00 zł) and an optional `title` of up to 140 characters; without a title it is "Withdrawal to bank account". It returns `409` when the user has no payout account and `422` when the balance is too low. The money leaves the wallet at once, so it is no longer in the available `balance`, but the transaction stays `pending` until the end of the next business day in Poland (Saturdays and Sundays are skipped, public holidays are not) and is `completed` after that. Its `details` hold the payout IBAN with the middle hidden, like `PL61 … 2874`.
+
+`GET /wallet/transactions` lists the transactions of the wallet, newest first, with `limit` (1 to 100, default 20), `offset` and an optional `direction` (`in` or `out`) that keeps only incoming or outgoing money. Each item has its `kind` (`deposit`, `withdrawal` or `transfer`), a `direction` (`in` or `out`), a `status` (`pending` or `completed`), the `amount`, the `title`, the `details` (a second line, or `null`) and `createdAt`; `total` is the number of all transactions.
+
 ### Tests
 
 ```sh

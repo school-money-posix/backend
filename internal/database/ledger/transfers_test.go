@@ -3,6 +3,7 @@ package ledger_test
 import (
 	"cmp"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -176,5 +177,123 @@ func assertTransferCount(t *testing.T, db *gorm.DB, want int) {
 	}
 	if len(transfers) != want {
 		t.Errorf("%d transfers, want %d", len(transfers), want)
+	}
+}
+
+func TestListTransfers(t *testing.T) {
+	db := dbtest.DB(t)
+	l := ledger.New(db)
+	anna, piotr, marek := newAccount(t, db), newAccount(t, db), newAccount(t, db)
+	for _, step := range []struct {
+		do func() error
+	}{
+		{func() error { _, err := l.Deposit(t.Context(), anna, 1000, "one"); return err }},
+		{func() error { _, err := l.Deposit(t.Context(), piotr, 1000, "other"); return err }},
+		{func() error {
+			_, err := l.Transfer(t.Context(), ledger.TransferParams{FromAccountID: anna, ToAccountID: piotr, Amount: 300, Kind: model.TransferKindTransfer, Title: "two"})
+			return err
+		}},
+		{func() error { _, err := l.Withdraw(t.Context(), anna, 100, "three"); return err }},
+	} {
+		if err := step.do(); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+	}
+
+	got, total, err := l.ListTransfers(t.Context(), anna, ledger.DirectionAny, 2, 0)
+	if err != nil {
+		t.Fatalf("ListTransfers: %v", err)
+	}
+	if total != 3 || len(got) != 2 || got[0].Title != "three" || got[1].Title != "two" {
+		t.Fatalf("ListTransfers = %d total, %+v, want the 2 newest of 3 involving the account", total, got)
+	}
+
+	got, _, err = l.ListTransfers(t.Context(), anna, ledger.DirectionAny, 2, 2)
+	if err != nil {
+		t.Fatalf("ListTransfers offset: %v", err)
+	}
+	if len(got) != 1 || got[0].Title != "one" {
+		t.Fatalf("ListTransfers offset = %+v, want only one", got)
+	}
+
+	got, total, err = l.ListTransfers(t.Context(), marek, ledger.DirectionAny, 10, 0)
+	if err != nil || total != 0 || len(got) != 0 {
+		t.Fatalf("ListTransfers for an untouched account = %v, %d, %v, want nothing", got, total, err)
+	}
+}
+
+func TestListTransfersByDirection(t *testing.T) {
+	db := dbtest.DB(t)
+	l := ledger.New(db)
+	anna, piotr := newAccount(t, db), newAccount(t, db)
+	if _, err := l.Deposit(t.Context(), anna, 1000, "in one"); err != nil {
+		t.Fatalf("Deposit: %v", err)
+	}
+	if _, err := l.Transfer(t.Context(), ledger.TransferParams{FromAccountID: anna, ToAccountID: piotr, Amount: 300, Kind: model.TransferKindTransfer, Title: "out one"}); err != nil {
+		t.Fatalf("Transfer: %v", err)
+	}
+	if _, err := l.Transfer(t.Context(), ledger.TransferParams{FromAccountID: piotr, ToAccountID: anna, Amount: 100, Kind: model.TransferKindTransfer, Title: "in two"}); err != nil {
+		t.Fatalf("Transfer back: %v", err)
+	}
+	if _, err := l.Withdraw(t.Context(), anna, 200, "out two"); err != nil {
+		t.Fatalf("Withdraw: %v", err)
+	}
+
+	for _, tt := range []struct {
+		direction ledger.Direction
+		want      []string
+	}{
+		{ledger.DirectionIn, []string{"in two", "in one"}},
+		{ledger.DirectionOut, []string{"out two", "out one"}},
+		{ledger.DirectionAny, []string{"out two", "in two", "out one", "in one"}},
+	} {
+		got, total, err := l.ListTransfers(t.Context(), anna, tt.direction, 10, 0)
+		if err != nil {
+			t.Fatalf("ListTransfers(%q): %v", tt.direction, err)
+		}
+		var titles []string
+		for _, transfer := range got {
+			titles = append(titles, transfer.Title)
+		}
+		if total != int64(len(tt.want)) || !slices.Equal(titles, tt.want) {
+			t.Errorf("ListTransfers(%q) = %d total, %v, want %v", tt.direction, total, titles, tt.want)
+		}
+	}
+}
+
+func TestTransfersKeepDetails(t *testing.T) {
+	db := dbtest.DB(t)
+	l := ledger.New(db)
+	anna, piotr := newAccount(t, db), newAccount(t, db)
+
+	deposit, err := l.Deposit(t.Context(), anna, 1000, "Wallet top-up", ledger.WithDetails("BLIK"))
+	if err != nil {
+		t.Fatalf("Deposit: %v", err)
+	}
+	withdrawal, err := l.Withdraw(t.Context(), anna, 100, "Payout", ledger.WithDetails("PL61 … 2874"))
+	if err != nil {
+		t.Fatalf("Withdraw: %v", err)
+	}
+	moved, err := l.Transfer(t.Context(), ledger.TransferParams{FromAccountID: anna, ToAccountID: piotr, Amount: 200, Kind: model.TransferKindTransfer, Title: "Trip", Details: "Zosia"})
+	if err != nil {
+		t.Fatalf("Transfer: %v", err)
+	}
+	plain, err := l.Deposit(t.Context(), anna, 50, "No details")
+	if err != nil {
+		t.Fatalf("Deposit without details: %v", err)
+	}
+
+	got, _, err := l.ListTransfers(t.Context(), anna, ledger.DirectionAny, 10, 0)
+	if err != nil {
+		t.Fatalf("ListTransfers: %v", err)
+	}
+	want := map[int64]string{deposit.ID: "BLIK", withdrawal.ID: "PL61 … 2874", moved.ID: "Zosia", plain.ID: ""}
+	for _, transfer := range got {
+		if transfer.Details != want[transfer.ID] {
+			t.Errorf("transfer %d details = %q, want %q", transfer.ID, transfer.Details, want[transfer.ID])
+		}
+	}
+	if len(got) != len(want) {
+		t.Fatalf("ListTransfers returned %d transfers, want %d", len(got), len(want))
 	}
 }

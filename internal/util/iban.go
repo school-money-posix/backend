@@ -54,3 +54,11 @@ func ibanMod97(bban, checkDigits string) int {
 	}
 	return r
 }
+
+// MaskIBAN keeps the country code, the check digits and the last four digits, e.g. "PL61 … 2874".
+func MaskIBAN(s string) string {
+	if len(s) < 8 {
+		return s
+	}
+	return s[:4] + " … " + s[len(s)-4:]
+}

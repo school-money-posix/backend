@@ -16,4 +16,7 @@ type User struct {
 	AvatarID     *string
 	PayoutIBAN   *string `gorm:"type:varchar(28)"`
 	Role         Role    `gorm:"type:varchar(16);not null;default:'user'"`
+
+	WalletAccountID *int64   `gorm:"uniqueIndex"`
+	WalletAccount   *Account `gorm:"foreignKey:WalletAccountID;constraint:OnDelete:RESTRICT"`
 }
