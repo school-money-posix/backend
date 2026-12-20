@@ -103,12 +103,15 @@ func TestDepositAndWithdrawToPayoutAccount(t *testing.T) {
 	anna := newUser(t, db, "anna@example.com")
 	setPayoutIBAN(t, db, anna)
 
-	if _, err := w.Deposit(t.Context(), anna, 10000, "Top-up with BLIK"); err != nil {
+	if _, err := w.Deposit(t.Context(), anna, 10000, "Top-up with BLIK", ""); err != nil {
 		t.Fatalf("Deposit: %v", err)
 	}
 	transfer, err := w.WithdrawToPayoutAccount(t.Context(), anna, 2500, "Wypłata")
 	if err != nil {
 		t.Fatalf("WithdrawToPayoutAccount: %v", err)
+	}
+	if transfer.Details != "PL61 … 2874" {
+		t.Fatalf("withdrawal details = %q, want the masked payout IBAN", transfer.Details)
 	}
 	if transfer.Kind != model.TransferKindWithdrawal || transfer.Amount != 2500 {
 		t.Fatalf("WithdrawToPayoutAccount = %+v, want a withdrawal of 2500", transfer)
@@ -127,7 +130,7 @@ func TestWithdrawToPayoutAccountRejected(t *testing.T) {
 	db := dbtest.DB(t)
 	w := wallet.NewWalletRepository(db)
 	anna := newUser(t, db, "anna@example.com")
-	if _, err := w.Deposit(t.Context(), anna, 1000, "Top-up"); err != nil {
+	if _, err := w.Deposit(t.Context(), anna, 1000, "Top-up", ""); err != nil {
 		t.Fatalf("Deposit: %v", err)
 	}
 
@@ -157,14 +160,14 @@ func TestListTransactions(t *testing.T) {
 	setPayoutIBAN(t, db, anna)
 
 	for _, title := range []string{"one", "two", "three"} {
-		if _, err := w.Deposit(t.Context(), anna, 1000, title); err != nil {
+		if _, err := w.Deposit(t.Context(), anna, 1000, title, ""); err != nil {
 			t.Fatalf("Deposit: %v", err)
 		}
 	}
 	if _, err := w.WithdrawToPayoutAccount(t.Context(), anna, 100, "four"); err != nil {
 		t.Fatalf("WithdrawToPayoutAccount: %v", err)
 	}
-	if _, err := w.Deposit(t.Context(), piotr, 5000, "other wallet"); err != nil {
+	if _, err := w.Deposit(t.Context(), piotr, 5000, "other wallet", ""); err != nil {
 		t.Fatalf("Deposit for another user: %v", err)
 	}
 

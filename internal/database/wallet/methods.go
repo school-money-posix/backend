@@ -5,6 +5,7 @@ import (
 
 	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/model"
+	"school-money-posix/backend/internal/util"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -18,12 +19,12 @@ func (r *walletRepository) Get(ctx context.Context, userID int64) (*model.Accoun
 	return ledger.New(r.db).GetAccount(ctx, accountID)
 }
 
-func (r *walletRepository) Deposit(ctx context.Context, userID, amount int64, title string) (*model.Transfer, error) {
+func (r *walletRepository) Deposit(ctx context.Context, userID, amount int64, title, details string) (*model.Transfer, error) {
 	accountID, err := r.accountID(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	return ledger.New(r.db).Deposit(ctx, accountID, amount, title)
+	return ledger.New(r.db).Deposit(ctx, accountID, amount, title, ledger.WithDetails(details))
 }
 
 func (r *walletRepository) WithdrawToPayoutAccount(ctx context.Context, userID, amount int64, title string) (*model.Transfer, error) {
@@ -39,7 +40,7 @@ func (r *walletRepository) WithdrawToPayoutAccount(ctx context.Context, userID, 
 	if err != nil {
 		return nil, err
 	}
-	return ledger.New(r.db).Withdraw(ctx, accountID, amount, title)
+	return ledger.New(r.db).Withdraw(ctx, accountID, amount, title, ledger.WithDetails(util.MaskIBAN(*u.PayoutIBAN)))
 }
 
 func (r *walletRepository) ListTransactions(ctx context.Context, userID int64, direction ledger.Direction, limit, offset int) (*Transactions, error) {
