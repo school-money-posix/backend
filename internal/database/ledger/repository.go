@@ -15,6 +15,7 @@ type Ledger interface {
 	Transfer(ctx context.Context, params TransferParams) (*model.Transfer, error)
 	Deposit(ctx context.Context, accountID, amount int64, title string) (*model.Transfer, error)
 	Withdraw(ctx context.Context, accountID, amount int64, title string) (*model.Transfer, error)
+	ListTransfers(ctx context.Context, accountID int64, limit, offset int) (transfers []model.Transfer, total int64, err error)
 }
 
 type TransferParams struct {

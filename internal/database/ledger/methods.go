@@ -35,3 +35,23 @@ func (l *ledger) GetAccount(ctx context.Context, id int64) (*model.Account, erro
 	}
 	return &account, nil
 }
+
+func (l *ledger) ListTransfers(ctx context.Context, accountID int64, limit, offset int) ([]model.Transfer, int64, error) {
+	const involved = "from_account_id = ? OR to_account_id = ?"
+
+	var total int64
+	if err := l.db.WithContext(ctx).Model(&model.Transfer{}).Where(involved, accountID, accountID).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	transfers, err := gorm.G[model.Transfer](l.db).
+		Where(involved, accountID, accountID).
+		Order("id DESC").
+		Limit(limit).
+		Offset(offset).
+		Find(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	return transfers, total, nil
+}

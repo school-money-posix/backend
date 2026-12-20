@@ -178,3 +178,45 @@ func assertTransferCount(t *testing.T, db *gorm.DB, want int) {
 		t.Errorf("%d transfers, want %d", len(transfers), want)
 	}
 }
+
+func TestListTransfers(t *testing.T) {
+	db := dbtest.DB(t)
+	l := ledger.New(db)
+	anna, piotr, marek := newAccount(t, db), newAccount(t, db), newAccount(t, db)
+	for _, step := range []struct {
+		do func() error
+	}{
+		{func() error { _, err := l.Deposit(t.Context(), anna, 1000, "one"); return err }},
+		{func() error { _, err := l.Deposit(t.Context(), piotr, 1000, "other"); return err }},
+		{func() error {
+			_, err := l.Transfer(t.Context(), ledger.TransferParams{FromAccountID: anna, ToAccountID: piotr, Amount: 300, Kind: model.TransferKindTransfer, Title: "two"})
+			return err
+		}},
+		{func() error { _, err := l.Withdraw(t.Context(), anna, 100, "three"); return err }},
+	} {
+		if err := step.do(); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+	}
+
+	got, total, err := l.ListTransfers(t.Context(), anna, 2, 0)
+	if err != nil {
+		t.Fatalf("ListTransfers: %v", err)
+	}
+	if total != 3 || len(got) != 2 || got[0].Title != "three" || got[1].Title != "two" {
+		t.Fatalf("ListTransfers = %d total, %+v, want the 2 newest of 3 involving the account", total, got)
+	}
+
+	got, _, err = l.ListTransfers(t.Context(), anna, 2, 2)
+	if err != nil {
+		t.Fatalf("ListTransfers offset: %v", err)
+	}
+	if len(got) != 1 || got[0].Title != "one" {
+		t.Fatalf("ListTransfers offset = %+v, want only one", got)
+	}
+
+	got, total, err = l.ListTransfers(t.Context(), marek, 10, 0)
+	if err != nil || total != 0 || len(got) != 0 {
+		t.Fatalf("ListTransfers for an untouched account = %v, %d, %v, want nothing", got, total, err)
+	}
+}
