@@ -141,9 +141,9 @@ func TestExternalTransfer(t *testing.T) {
 		name, body, wantTitle string
 	}{
 		{"title", `{"amount":5000,"title":"  Zwrot  "}`, "Zwrot"},
-		{"default title", `{"amount":5000}`, "Wypłata z portfela SchoolMoney"},
-		{"blank title", `{"amount":5000,"title":"   "}`, "Wypłata z portfela SchoolMoney"},
-		{"minimum amount", `{"amount":100}`, "Wypłata z portfela SchoolMoney"},
+		{"default title", `{"amount":5000}`, "Withdrawal to bank account"},
+		{"blank title", `{"amount":5000,"title":"   "}`, "Withdrawal to bank account"},
+		{"minimum amount", `{"amount":100}`, "Withdrawal to bank account"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

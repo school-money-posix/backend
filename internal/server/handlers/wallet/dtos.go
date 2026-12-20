@@ -8,7 +8,7 @@ import (
 	"school-money-posix/backend/internal/model"
 )
 
-const defaultTransferTitle = "Wypłata z portfela SchoolMoney"
+const defaultTransferTitle = "Withdrawal to bank account"
 
 type PaymentMethod string
 
@@ -35,7 +35,7 @@ func (r TopUpRequest) title() string {
 
 type ExternalTransferRequest struct {
 	Amount int64  `json:"amount" binding:"required,gte=100" example:"5000"`
-	Title  string `json:"title" binding:"max=140" example:"Wypłata z portfela SchoolMoney"`
+	Title  string `json:"title" binding:"max=140" example:"Withdrawal to bank account"`
 }
 
 func (r ExternalTransferRequest) transferTitle() string {
