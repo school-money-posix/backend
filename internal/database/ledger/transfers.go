@@ -16,25 +16,33 @@ func (l *ledger) Transfer(ctx context.Context, params TransferParams) (*model.Tr
 		Amount:        params.Amount,
 		Kind:          params.Kind,
 		Title:         params.Title,
+		Details:       params.Details,
 	})
 }
 
-func (l *ledger) Deposit(ctx context.Context, accountID, amount int64, title string) (*model.Transfer, error) {
-	return l.move(ctx, model.Transfer{
+func (l *ledger) Deposit(ctx context.Context, accountID, amount int64, title string, opts ...Option) (*model.Transfer, error) {
+	return l.move(ctx, withOptions(model.Transfer{
 		ToAccountID: &accountID,
 		Amount:      amount,
 		Kind:        model.TransferKindDeposit,
 		Title:       title,
-	})
+	}, opts))
 }
 
-func (l *ledger) Withdraw(ctx context.Context, accountID, amount int64, title string) (*model.Transfer, error) {
-	return l.move(ctx, model.Transfer{
+func (l *ledger) Withdraw(ctx context.Context, accountID, amount int64, title string, opts ...Option) (*model.Transfer, error) {
+	return l.move(ctx, withOptions(model.Transfer{
 		FromAccountID: &accountID,
 		Amount:        amount,
 		Kind:          model.TransferKindWithdrawal,
 		Title:         title,
-	})
+	}, opts))
+}
+
+func withOptions(transfer model.Transfer, opts []Option) model.Transfer {
+	for _, opt := range opts {
+		opt(&transfer)
+	}
+	return transfer
 }
 
 func (l *ledger) move(ctx context.Context, transfer model.Transfer) (*model.Transfer, error) {
