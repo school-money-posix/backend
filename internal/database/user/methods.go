@@ -3,6 +3,7 @@ package user
 import (
 	"context"
 
+	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/model"
 	"school-money-posix/backend/internal/util"
 
@@ -22,7 +23,15 @@ func (r *userRepository) Create(ctx context.Context, params CreateUserParams) (*
 		PasswordHash: params.PasswordHash,
 		Role:         role,
 	}
-	if err := gorm.G[model.User](r.db).Create(ctx, &user); err != nil {
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		account, err := ledger.New(tx).CreateAccount(ctx)
+		if err != nil {
+			return err
+		}
+		user.WalletAccountID = &account.ID
+		return gorm.G[model.User](tx).Create(ctx, &user)
+	})
+	if err != nil {
 		return nil, err
 	}
 	return &user, nil

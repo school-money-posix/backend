@@ -18,10 +18,14 @@ func TestMain(m *testing.M) {
 	dbtest.Main(m)
 }
 
-func TestGetOpensWalletOnce(t *testing.T) {
+func TestGetOpensWalletOfUserCreatedBeforeWallets(t *testing.T) {
 	db := dbtest.DB(t)
 	w := wallet.NewWalletRepository(db)
-	anna := newUser(t, db, "anna@example.com")
+	legacy := model.User{FirstName: "Old", LastName: "User", Email: "old@example.com", PasswordHash: "hash"}
+	if err := db.Create(&legacy).Error; err != nil {
+		t.Fatalf("create user without a wallet: %v", err)
+	}
+	anna := legacy.ID
 
 	first, err := w.Get(t.Context(), anna)
 	if err != nil {
@@ -45,6 +49,44 @@ func TestGetOpensWalletOnce(t *testing.T) {
 	}
 	if piotr.ID == first.ID {
 		t.Fatal("two users share one account")
+	}
+}
+
+func TestNewUserAlreadyHasWallet(t *testing.T) {
+	db := dbtest.DB(t)
+	id := newUser(t, db, "anna@example.com")
+
+	u, err := user.NewUserRepository(db).GetByID(t.Context(), id)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if u.WalletAccountID == nil {
+		t.Fatal("a new user has no wallet account")
+	}
+	account, err := wallet.NewWalletRepository(db).Get(t.Context(), id)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if account.ID != *u.WalletAccountID {
+		t.Fatalf("wallet account = %d, want %d", account.ID, *u.WalletAccountID)
+	}
+}
+
+func TestRejectedSignupLeavesNoAccountBehind(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := user.NewUserRepository(db)
+	newUser(t, db, "anna@example.com")
+	var before int64
+	db.Model(&model.Account{}).Count(&before)
+
+	_, err := repo.Create(t.Context(), user.CreateUserParams{FirstName: "A", LastName: "B", Email: "ANNA@example.com", PasswordHash: "hash"})
+	if !errors.Is(err, gorm.ErrDuplicatedKey) {
+		t.Fatalf("Create with a taken e-mail error = %v, want %v", err, gorm.ErrDuplicatedKey)
+	}
+	var after int64
+	db.Model(&model.Account{}).Count(&after)
+	if after != before {
+		t.Fatalf("accounts = %d, want %d: the failed signup left one behind", after, before)
 	}
 }
 
