@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/database/wallet"
@@ -19,17 +20,18 @@ const basePath = "/wallet"
 
 type walletStore interface {
 	Get(ctx context.Context, userID int64) (*model.Account, error)
-	Deposit(ctx context.Context, userID, amount int64, title string) (*model.Transfer, error)
+	Deposit(ctx context.Context, userID, amount int64, title, details string) (*model.Transfer, error)
 	WithdrawToPayoutAccount(ctx context.Context, userID, amount int64, title string) (*model.Transfer, error)
 	ListTransactions(ctx context.Context, userID int64, direction ledger.Direction, limit, offset int) (*wallet.Transactions, error)
 }
 
 type Handler struct {
 	wallets walletStore
+	now     func() time.Time
 }
 
 func NewHandler(wallets walletStore) *Handler {
-	return &Handler{wallets: wallets}
+	return &Handler{wallets: wallets, now: time.Now}
 }
 
 func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
@@ -77,12 +79,12 @@ func (h *Handler) TopUp(ctx *gin.Context) {
 		return
 	}
 
-	transfer, err := h.wallets.Deposit(ctx.Request.Context(), userID, req.Amount, req.title())
+	transfer, err := h.wallets.Deposit(ctx.Request.Context(), userID, req.Amount, topUpTitle, req.details())
 	if h.failed(ctx, "top up wallet", err) {
 		return
 	}
 
-	ctx.JSON(http.StatusCreated, newTransactionResponse(*transfer, *transfer.ToAccountID))
+	ctx.JSON(http.StatusCreated, newTransactionResponse(*transfer, *transfer.ToAccountID, h.now()))
 }
 
 // @Tags wallet
@@ -118,7 +120,7 @@ func (h *Handler) ExternalTransfer(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusCreated, newTransactionResponse(*transfer, *transfer.FromAccountID))
+	ctx.JSON(http.StatusCreated, newTransactionResponse(*transfer, *transfer.FromAccountID, h.now()))
 }
 
 // @Tags wallet
@@ -146,7 +148,7 @@ func (h *Handler) ListTransactions(ctx *gin.Context) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, newTransactionsResponse(page))
+	ctx.JSON(http.StatusOK, newTransactionsResponse(page, h.now()))
 }
 
 func (h *Handler) failed(ctx *gin.Context, msg string, err error) bool {

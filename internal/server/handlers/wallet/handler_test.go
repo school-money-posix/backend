@@ -26,7 +26,10 @@ const (
 	accountID = int64(7)
 )
 
-var createdAt = time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+var (
+	createdAt = time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC) // a Sunday
+	monday    = time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+)
 
 type fakeWallets struct {
 	err       error
@@ -51,12 +54,12 @@ func (f *fakeWallets) Get(context.Context, int64) (*model.Account, error) {
 	return &f.account, nil
 }
 
-func (f *fakeWallets) Deposit(_ context.Context, _, amount int64, title string) (*model.Transfer, error) {
+func (f *fakeWallets) Deposit(_ context.Context, _, amount int64, title, details string) (*model.Transfer, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
 	id := accountID
-	t := model.Transfer{ID: int64(len(f.deposits) + 1), ToAccountID: &id, Amount: amount, Kind: model.TransferKindDeposit, Title: title, CreatedAt: createdAt}
+	t := model.Transfer{ID: int64(len(f.deposits) + 1), ToAccountID: &id, Amount: amount, Kind: model.TransferKindDeposit, Title: title, Details: details, CreatedAt: createdAt}
 	f.deposits = append(f.deposits, t)
 	return &t, nil
 }
@@ -69,7 +72,7 @@ func (f *fakeWallets) WithdrawToPayoutAccount(_ context.Context, _, amount int64
 		return nil, f.err
 	}
 	id := accountID
-	t := model.Transfer{ID: int64(len(f.withdrawn) + 1), FromAccountID: &id, Amount: amount, Kind: model.TransferKindWithdrawal, Title: title, CreatedAt: createdAt}
+	t := model.Transfer{ID: int64(len(f.withdrawn) + 1), FromAccountID: &id, Amount: amount, Kind: model.TransferKindWithdrawal, Title: title, Details: "PL61 … 2874", CreatedAt: createdAt}
 	f.withdrawn = append(f.withdrawn, t)
 	return &t, nil
 }
@@ -113,7 +116,7 @@ func TestTopUp(t *testing.T) {
 	wallets := newWallets()
 	rec := serve(t, wallets, http.MethodPost, "/wallet/top-up", `{"amount":10000,"method":"blik"}`, annaID)
 	got := decode[TransactionResponse](t, rec, http.StatusCreated)
-	assertJSON(t, got, TransactionResponse{ID: 1, Kind: model.TransferKindDeposit, Direction: "in", Amount: 10000, Title: "Top-up with BLIK", CreatedAt: createdAt})
+	assertJSON(t, got, TransactionResponse{ID: 1, Kind: model.TransferKindDeposit, Direction: "in", Status: StatusCompleted, Amount: 10000, Title: "Wallet top-up", Details: ptr("BLIK"), CreatedAt: createdAt})
 }
 
 func TestTopUpRejectsInvalidRequests(t *testing.T) {
@@ -152,6 +155,9 @@ func TestExternalTransfer(t *testing.T) {
 			got := decode[TransactionResponse](t, rec, http.StatusCreated)
 			if got.Kind != model.TransferKindWithdrawal || got.Direction != "out" || got.Title != tt.wantTitle {
 				t.Fatalf("response = %+v, want an outgoing withdrawal titled %q", got, tt.wantTitle)
+			}
+			if got.Status != StatusPending || got.Details == nil || *got.Details != "PL61 … 2874" {
+				t.Fatalf("response = %+v, want a pending transfer with the masked payout IBAN", got)
 			}
 		})
 	}
@@ -194,15 +200,15 @@ func TestListTransactions(t *testing.T) {
 	wallets.page = wallet.Transactions{AccountID: accountID, Total: 3, Items: []model.Transfer{
 		{ID: 3, FromAccountID: &in, ToAccountID: &other, Amount: 300, Kind: model.TransferKindTransfer, Title: "Class trip", CreatedAt: createdAt},
 		{ID: 2, FromAccountID: &out, Amount: 200, Kind: model.TransferKindWithdrawal, Title: "Wypłata", CreatedAt: createdAt},
-		{ID: 1, ToAccountID: &in, Amount: 100, Kind: model.TransferKindDeposit, Title: "Top-up with BLIK", CreatedAt: createdAt},
+		{ID: 1, ToAccountID: &in, Amount: 100, Kind: model.TransferKindDeposit, Title: "Wallet top-up", Details: "BLIK", CreatedAt: createdAt},
 	}}
 
 	rec := serve(t, wallets, http.MethodGet, "/wallet/transactions?limit=10&offset=5&direction=out", "", annaID)
 	got := decode[TransactionsResponse](t, rec, http.StatusOK)
 	assertJSON(t, got, TransactionsResponse{Total: 3, Items: []TransactionResponse{
-		{ID: 3, Kind: model.TransferKindTransfer, Direction: "out", Amount: 300, Title: "Class trip", CreatedAt: createdAt},
-		{ID: 2, Kind: model.TransferKindWithdrawal, Direction: "out", Amount: 200, Title: "Wypłata", CreatedAt: createdAt},
-		{ID: 1, Kind: model.TransferKindDeposit, Direction: "in", Amount: 100, Title: "Top-up with BLIK", CreatedAt: createdAt},
+		{ID: 3, Kind: model.TransferKindTransfer, Direction: "out", Status: StatusCompleted, Amount: 300, Title: "Class trip", CreatedAt: createdAt},
+		{ID: 2, Kind: model.TransferKindWithdrawal, Direction: "out", Status: StatusPending, Amount: 200, Title: "Wypłata", CreatedAt: createdAt},
+		{ID: 1, Kind: model.TransferKindDeposit, Direction: "in", Status: StatusCompleted, Amount: 100, Title: "Wallet top-up", Details: ptr("BLIK"), CreatedAt: createdAt},
 	}})
 	if wallets.limit != 10 || wallets.offset != 5 || wallets.direction != ledger.DirectionOut {
 		t.Fatalf("limit/offset/direction = %d/%d/%q, want 10/5/out", wallets.limit, wallets.offset, wallets.direction)
@@ -234,7 +240,9 @@ func serve(t *testing.T, wallets *fakeWallets, method, path, body string, userID
 	jwt := util.NewJWTManager([]byte("test-secret-of-at-least-32-bytes-long"), time.Minute)
 
 	r := gin.New()
-	NewHandler(wallets).RegisterRoutes(r.Group("/", middleware.Auth(jwt)))
+	handler := NewHandler(wallets)
+	handler.now = func() time.Time { return monday }
+	handler.RegisterRoutes(r.Group("/", middleware.Auth(jwt)))
 
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -270,3 +278,33 @@ func assertJSON(t *testing.T, got, want any) {
 		t.Fatalf("body = %s\nwant   %s", g, w)
 	}
 }
+
+func TestWithdrawalIsPendingUntilTheEndOfTheNextBusinessDay(t *testing.T) {
+	out := accountID
+	friday := model.Transfer{ID: 1, FromAccountID: &out, Amount: 100, Kind: model.TransferKindWithdrawal, CreatedAt: time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)}
+	settled := time.Date(2026, 12, 21, 23, 0, 0, 0, time.UTC) // Tuesday 00:00 in Warsaw
+
+	for _, tt := range []struct {
+		name string
+		now  time.Time
+		want TransactionStatus
+	}{
+		{"right after ordering", friday.CreatedAt, StatusPending},
+		{"over the weekend", time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC), StatusPending},
+		{"on Monday, the next business day", monday, StatusPending},
+		{"a minute before it is booked", settled.Add(-time.Minute), StatusPending},
+		{"when it is booked", settled, StatusCompleted},
+	} {
+		if got := newTransactionResponse(friday, accountID, tt.now).Status; got != tt.want {
+			t.Errorf("%s: status = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+
+	in := accountID
+	deposit := model.Transfer{ID: 2, ToAccountID: &in, Amount: 100, Kind: model.TransferKindDeposit, CreatedAt: friday.CreatedAt}
+	if got := newTransactionResponse(deposit, accountID, friday.CreatedAt).Status; got != StatusCompleted {
+		t.Errorf("deposit status = %q, want %q", got, StatusCompleted)
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
