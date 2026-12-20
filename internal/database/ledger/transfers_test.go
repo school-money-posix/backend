@@ -3,6 +3,7 @@ package ledger_test
 import (
 	"cmp"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -199,7 +200,7 @@ func TestListTransfers(t *testing.T) {
 		}
 	}
 
-	got, total, err := l.ListTransfers(t.Context(), anna, 2, 0)
+	got, total, err := l.ListTransfers(t.Context(), anna, ledger.DirectionAny, 2, 0)
 	if err != nil {
 		t.Fatalf("ListTransfers: %v", err)
 	}
@@ -207,7 +208,7 @@ func TestListTransfers(t *testing.T) {
 		t.Fatalf("ListTransfers = %d total, %+v, want the 2 newest of 3 involving the account", total, got)
 	}
 
-	got, _, err = l.ListTransfers(t.Context(), anna, 2, 2)
+	got, _, err = l.ListTransfers(t.Context(), anna, ledger.DirectionAny, 2, 2)
 	if err != nil {
 		t.Fatalf("ListTransfers offset: %v", err)
 	}
@@ -215,8 +216,47 @@ func TestListTransfers(t *testing.T) {
 		t.Fatalf("ListTransfers offset = %+v, want only one", got)
 	}
 
-	got, total, err = l.ListTransfers(t.Context(), marek, 10, 0)
+	got, total, err = l.ListTransfers(t.Context(), marek, ledger.DirectionAny, 10, 0)
 	if err != nil || total != 0 || len(got) != 0 {
 		t.Fatalf("ListTransfers for an untouched account = %v, %d, %v, want nothing", got, total, err)
+	}
+}
+
+func TestListTransfersByDirection(t *testing.T) {
+	db := dbtest.DB(t)
+	l := ledger.New(db)
+	anna, piotr := newAccount(t, db), newAccount(t, db)
+	if _, err := l.Deposit(t.Context(), anna, 1000, "in one"); err != nil {
+		t.Fatalf("Deposit: %v", err)
+	}
+	if _, err := l.Transfer(t.Context(), ledger.TransferParams{FromAccountID: anna, ToAccountID: piotr, Amount: 300, Kind: model.TransferKindTransfer, Title: "out one"}); err != nil {
+		t.Fatalf("Transfer: %v", err)
+	}
+	if _, err := l.Transfer(t.Context(), ledger.TransferParams{FromAccountID: piotr, ToAccountID: anna, Amount: 100, Kind: model.TransferKindTransfer, Title: "in two"}); err != nil {
+		t.Fatalf("Transfer back: %v", err)
+	}
+	if _, err := l.Withdraw(t.Context(), anna, 200, "out two"); err != nil {
+		t.Fatalf("Withdraw: %v", err)
+	}
+
+	for _, tt := range []struct {
+		direction ledger.Direction
+		want      []string
+	}{
+		{ledger.DirectionIn, []string{"in two", "in one"}},
+		{ledger.DirectionOut, []string{"out two", "out one"}},
+		{ledger.DirectionAny, []string{"out two", "in two", "out one", "in one"}},
+	} {
+		got, total, err := l.ListTransfers(t.Context(), anna, tt.direction, 10, 0)
+		if err != nil {
+			t.Fatalf("ListTransfers(%q): %v", tt.direction, err)
+		}
+		var titles []string
+		for _, transfer := range got {
+			titles = append(titles, transfer.Title)
+		}
+		if total != int64(len(tt.want)) || !slices.Equal(titles, tt.want) {
+			t.Errorf("ListTransfers(%q) = %d total, %v, want %v", tt.direction, total, titles, tt.want)
+		}
 	}
 }
