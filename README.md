@@ -57,6 +57,16 @@ Money only moves through `Transfer`, `Deposit` and `Withdraw`, and every movemen
 
 To move money together with other writes, use the ledger inside your transaction: `db.Transaction(func(tx *gorm.DB) error { l := ledger.New(tx); ... })`. If the transaction rolls back, its transfers roll back too. A transfer that fails inside it is undone on its own (it runs in a savepoint), so the transaction can carry on.
 
+### Wallet
+
+Every user has a wallet, which is a ledger account whose ID is stored in `users.wallet_account_id`. The account is opened the first time the user calls any `/wallet` endpoint, so it also works for users who signed up before wallets existed. All amounts are whole grosze (`10000` is 100,00 zł).
+
+`GET /wallet` returns the `iban` and the `balance`. `POST /wallet/top-up` takes an `amount` (1 to 10000000) and a `method` (`blik`, `card` or `transfer`) and adds the money at once, because payments are simulated. The method only appears in the title of the transaction.
+
+`POST /wallet/external-transfer` takes money out of the wallet to the payout account saved in the profile. It takes an `amount` of at least 100 (1,00 zł) and an optional `title` of up to 140 characters; without a title it is "Wypłata z portfela SchoolMoney". It returns `409` when the user has no payout account and `422` when the balance is too low. The money leaves the wallet immediately; it is not held for a business day as the design says.
+
+`GET /wallet/transactions` lists the transactions of the wallet, newest first, with `limit` (1 to 100, default 20) and `offset`. Each item has its `kind` (`deposit`, `withdrawal` or `transfer`), a `direction` (`in` or `out`), the `amount`, the `title` and `createdAt`; `total` is the number of all transactions.
+
 ### Tests
 
 ```sh
