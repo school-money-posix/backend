@@ -59,7 +59,7 @@ To move money together with other writes, use the ledger inside your transaction
 
 ### Wallet
 
-Every user has a wallet, which is a ledger account whose ID is stored in `users.wallet_account_id`. The account is opened the first time the user calls any `/wallet` endpoint, so it also works for users who signed up before wallets existed. All amounts are whole grosze (`10000` is 100,00 zł).
+Every user has a wallet, which is a ledger account whose ID is stored in `users.wallet_account_id`. The account is opened together with the user in one transaction, so a failed signup leaves no account behind. A user that was created before wallets existed gets the account the first time they call any `/wallet` endpoint. All amounts are whole grosze (`10000` is 100,00 zł).
 
 `GET /wallet` returns the `iban` and the `balance`. `POST /wallet/top-up` takes an `amount` (1 to 10000000) and a `method` (`blik`, `card` or `transfer`) and adds the money at once, because payments are simulated. The method only appears in the title of the transaction.
 
