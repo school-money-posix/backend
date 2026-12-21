@@ -3,6 +3,7 @@ package fundraiser_test
 import (
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"school-money-posix/backend/internal/database/dbtest"
 	"school-money-posix/backend/internal/database/fundraiser"
 	"school-money-posix/backend/internal/database/ledger"
+	"school-money-posix/backend/internal/database/user"
 	"school-money-posix/backend/internal/model"
 
 	"gorm.io/gorm"
@@ -246,6 +248,169 @@ func TestSetLogoIDReturnsThePreviousOne(t *testing.T) {
 	}
 }
 
+func TestPayInPartsAndGetTheChangeBack(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := fundraiser.NewFundraiserRepository(db)
+	parent := createPayer(t, db, 10000)
+	f := createFundraiser(t, repo, createClass(t, db, createUser(t, db)))
+	ann := createChild(t, db, parent.ID, "Ann")
+	joinClass(t, db, ann, f.ClassID, parent.ID, &startDate)
+
+	first, err := repo.Pay(t.Context(), payParams(f, ann, parent.ID, 1000))
+	if err != nil {
+		t.Fatalf("Pay: %v", err)
+	}
+	if first.ID == 0 || first.Amount != 1000 || first.Change != 0 || first.PaidAmount != 1000 {
+		t.Fatalf("first Pay = %+v, want 1000 counted and no change", first)
+	}
+	if first.Child.ID != ann || first.PaidBy.ID != parent.ID || first.Fundraiser.AmountPerChild != 4500 {
+		t.Fatalf("first Pay = %+v, want Child %d, payer %d and the Fundraiser loaded", first, ann, parent.ID)
+	}
+
+	second, err := repo.Pay(t.Context(), payParams(f, ann, parent.ID, 5000))
+	if err != nil {
+		t.Fatalf("Pay: %v", err)
+	}
+	if second.Amount != 3500 || second.Change != 1500 || second.PaidAmount != 4500 {
+		t.Fatalf("second Pay = %+v, want 3500 counted, 1500 change and 4500 paid", second)
+	}
+	assertTransfer(t, db, second.TransferID, *parent.WalletAccountID, f.AccountID, 5000, "Payment for Ann Smith")
+	change, err := gorm.G[model.Transfer](db).
+		Order("id DESC").
+		First(t.Context())
+	if err != nil {
+		t.Fatalf("get change transfer: %v", err)
+	}
+	assertTransfer(t, db, change.ID, f.AccountID, *parent.WalletAccountID, 1500, "Change for Ann Smith")
+	assertBalance(t, db, *parent.WalletAccountID, 5500)
+	assertBalance(t, db, f.AccountID, 4500)
+
+	if _, err := repo.Pay(t.Context(), payParams(f, ann, parent.ID, 100)); !errors.Is(err, fundraiser.ErrAlreadyPaid) {
+		t.Fatalf("Pay after the whole amount error = %v, want %v", err, fundraiser.ErrAlreadyPaid)
+	}
+	assertBalance(t, db, *parent.WalletAccountID, 5500)
+	if n := count(t, db, "fundraiser_payments"); n != 2 {
+		t.Fatalf("payments = %d, want 2", n)
+	}
+}
+
+func TestPayNeedsTheWholeAmountInTheWallet(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := fundraiser.NewFundraiserRepository(db)
+	parent := createPayer(t, db, 3000)
+	f := createFundraiser(t, repo, createClass(t, db, createUser(t, db)))
+	ann := createChild(t, db, parent.ID, "Ann")
+	joinClass(t, db, ann, f.ClassID, parent.ID, &startDate)
+
+	if _, err := repo.Pay(t.Context(), payParams(f, ann, parent.ID, 4500)); !errors.Is(err, ledger.ErrInsufficientFunds) {
+		t.Fatalf("Pay of more than the balance error = %v, want %v", err, ledger.ErrInsufficientFunds)
+	}
+	if _, err := repo.Pay(t.Context(), payParams(f, ann, parent.ID, 1000)); err != nil {
+		t.Fatalf("Pay: %v", err)
+	}
+	if _, err := repo.Pay(t.Context(), payParams(f, ann, parent.ID, 5000)); !errors.Is(err, ledger.ErrInsufficientFunds) {
+		t.Fatalf("Pay with change of more than the balance error = %v, want %v", err, ledger.ErrInsufficientFunds)
+	}
+
+	assertBalance(t, db, *parent.WalletAccountID, 2000)
+	assertBalance(t, db, f.AccountID, 1000)
+	if n := count(t, db, "fundraiser_payments"); n != 1 {
+		t.Fatalf("payments = %d, want only the one that succeeded", n)
+	}
+}
+
+func TestPayForChildOutsideTheClass(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := fundraiser.NewFundraiserRepository(db)
+	parent := createPayer(t, db, 10000)
+	f := createFundraiser(t, repo, createClass(t, db, createUser(t, db)))
+	pending, otherClass := createChild(t, db, parent.ID, "Ann"), createChild(t, db, parent.ID, "Ben")
+	joinClass(t, db, pending, f.ClassID, parent.ID, nil)
+	joinClass(t, db, otherClass, createClass(t, db, createUser(t, db)), parent.ID, &startDate)
+
+	for name, childID := range map[string]int64{"pending": pending, "other class": otherClass, "missing": 999} {
+		if _, err := repo.Pay(t.Context(), payParams(f, childID, parent.ID, 1000)); !errors.Is(err, fundraiser.ErrChildNotInClass) {
+			t.Fatalf("Pay for a %s Child error = %v, want %v", name, err, fundraiser.ErrChildNotInClass)
+		}
+	}
+	missing := &model.Fundraiser{ID: 999}
+	if _, err := repo.Pay(t.Context(), payParams(missing, pending, parent.ID, 1000)); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("Pay into a missing Fundraiser error = %v, want %v", err, gorm.ErrRecordNotFound)
+	}
+	assertBalance(t, db, *parent.WalletAccountID, 10000)
+}
+
+func TestConcurrentPaymentsForOneChildPayOnce(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := fundraiser.NewFundraiserRepository(db)
+	parent := createPayer(t, db, 50000)
+	f := createFundraiser(t, repo, createClass(t, db, createUser(t, db)))
+	ann := createChild(t, db, parent.ID, "Ann")
+	joinClass(t, db, ann, f.ClassID, parent.ID, &startDate)
+
+	const workers = 10
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Go(func() {
+			_, errs[i] = repo.Pay(t.Context(), payParams(f, ann, parent.ID, 4500))
+		})
+	}
+	wg.Wait()
+
+	succeeded := 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			succeeded++
+		case errors.Is(err, fundraiser.ErrAlreadyPaid):
+		default:
+			t.Errorf("unexpected error: %v", err)
+		}
+	}
+	if succeeded != 1 {
+		t.Fatalf("%d payments succeeded, want 1", succeeded)
+	}
+	assertBalance(t, db, *parent.WalletAccountID, 45500)
+	assertBalance(t, db, f.AccountID, 4500)
+}
+
+func TestListPaymentsShowsWhoPaidForWhom(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := fundraiser.NewFundraiserRepository(db)
+	alice, bob := createPayer(t, db, 10000), createPayer(t, db, 10000)
+	classID := createClass(t, db, createUser(t, db))
+	f, other := createFundraiser(t, repo, classID), createFundraiser(t, repo, classID)
+	ann, ben := createChild(t, db, alice.ID, "Ann"), createChild(t, db, bob.ID, "Ben")
+	joinClass(t, db, ann, classID, alice.ID, &startDate)
+	joinClass(t, db, ben, classID, bob.ID, &startDate)
+
+	var want []*fundraiser.Payment
+	for _, p := range []fundraiser.PayParams{payParams(f, ann, alice.ID, 2000), payParams(f, ann, bob.ID, 2500), payParams(f, ben, bob.ID, 4500)} {
+		payment, err := repo.Pay(t.Context(), p)
+		if err != nil {
+			t.Fatalf("Pay: %v", err)
+		}
+		want = append([]*fundraiser.Payment{payment}, want...)
+	}
+	if _, err := repo.Pay(t.Context(), payParams(other, ben, alice.ID, 1000)); err != nil {
+		t.Fatalf("Pay into another Fundraiser: %v", err)
+	}
+
+	list, err := repo.ListPayments(t.Context(), f.ID)
+	if err != nil {
+		t.Fatalf("ListPayments: %v", err)
+	}
+	if len(list) != len(want) {
+		t.Fatalf("ListPayments = %+v, want %d payments", list, len(want))
+	}
+	for i, p := range list {
+		if p.ID != want[i].ID || p.Amount != want[i].Amount || p.Child.ID != want[i].ChildID || p.PaidBy.ID != want[i].PaidByID || p.CreatedAt.IsZero() {
+			t.Fatalf("ListPayments[%d] = %+v, want payment %d of %d for Child %d by User %d", i, p, want[i].ID, want[i].Amount, want[i].ChildID, want[i].PaidByID)
+		}
+	}
+}
+
 var users int
 
 func createUser(t *testing.T, db *gorm.DB) int64 {
@@ -318,6 +483,55 @@ func pay(t *testing.T, db *gorm.DB, f *model.Fundraiser, childID, paidByID, amou
 		Error
 	if err != nil {
 		t.Fatalf("create payment: %v", err)
+	}
+}
+
+func createPayer(t *testing.T, db *gorm.DB, balance int64) *model.User {
+	t.Helper()
+	users++
+	u, err := user.NewUserRepository(db).Create(t.Context(), user.CreateUserParams{
+		FirstName:    "Pay",
+		LastName:     "Er",
+		Email:        fmt.Sprintf("user%d@example.com", users),
+		PasswordHash: "hash",
+	})
+	if err != nil {
+		t.Fatalf("create user with a wallet: %v", err)
+	}
+	if _, err := ledger.New(db).Deposit(t.Context(), *u.WalletAccountID, balance, "Wallet top-up"); err != nil {
+		t.Fatalf("top up wallet: %v", err)
+	}
+	return u
+}
+
+func payParams(f *model.Fundraiser, childID, paidByID, amount int64) fundraiser.PayParams {
+	return fundraiser.PayParams{FundraiserID: f.ID, ChildID: childID, PaidByID: paidByID, Amount: amount}
+}
+
+func assertBalance(t *testing.T, db *gorm.DB, accountID, want int64) {
+	t.Helper()
+	account, err := ledger.New(db).GetAccount(t.Context(), accountID)
+	if err != nil {
+		t.Fatalf("get account: %v", err)
+	}
+	if account.Balance != want {
+		t.Fatalf("balance of Account %d = %d, want %d", accountID, account.Balance, want)
+	}
+}
+
+func assertTransfer(t *testing.T, db *gorm.DB, id, from, to, amount int64, details string) {
+	t.Helper()
+	transfer, err := gorm.G[model.Transfer](db).
+		Where("id = ?", id).
+		First(t.Context())
+	if err != nil {
+		t.Fatalf("get transfer: %v", err)
+	}
+	if *transfer.FromAccountID != from || *transfer.ToAccountID != to || transfer.Amount != amount {
+		t.Fatalf("Transfer %d = %d from %d to %d, want %d from %d to %d", id, transfer.Amount, *transfer.FromAccountID, *transfer.ToAccountID, amount, from, to)
+	}
+	if transfer.Kind != model.TransferKindTransfer || transfer.Title != "Theatre trip" || transfer.Details != details {
+		t.Fatalf("Transfer %d = %s %q %q, want a transfer titled %q with %q", id, transfer.Kind, transfer.Title, transfer.Details, "Theatre trip", details)
 	}
 }
 

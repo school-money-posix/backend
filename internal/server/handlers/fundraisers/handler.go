@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"school-money-posix/backend/internal/database/fundraiser"
+	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/model"
 	"school-money-posix/backend/internal/server/handlers"
 	"school-money-posix/backend/internal/server/handlers/avatar"
@@ -26,6 +27,8 @@ type fundraiserStore interface {
 	Update(ctx context.Context, id int64, details model.Fundraiser) (*model.Fundraiser, error)
 	ListChildren(ctx context.Context, id int64) ([]fundraiser.Child, error)
 	SetLogoID(ctx context.Context, id int64, logoID *string) (*string, error)
+	Pay(ctx context.Context, params fundraiser.PayParams) (*fundraiser.Payment, error)
+	ListPayments(ctx context.Context, id int64) ([]model.FundraiserPayment, error)
 }
 
 type classStore interface {
@@ -55,6 +58,8 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g.POST("/:id/logo/upload-url", h.RequestLogoUpload)
 	g.POST("/:id/logo/uploaded", h.ConfirmLogoUpload)
 	g.DELETE("/:id/logo", h.DeleteLogo)
+	g.GET("/:id/payments", h.ListPayments)
+	g.POST("/:id/payments", h.Pay)
 }
 
 // @Tags fundraisers
@@ -230,6 +235,80 @@ func (h *Handler) DeleteLogo(ctx *gin.Context) {
 	}
 
 	h.logos.Delete(ctx, h.swapLogo(f.ID))
+}
+
+// @Tags fundraisers
+// @Param id path int true "fundraiser id"
+// @Param body body PayRequest true "child of the class and amount in grosze taken from the wallet; what is more than the child still owes comes back as change"
+// @Success 201 {object} PayResponse
+// @Failure 400,401,404,500 {object} handlers.ErrorResponse
+// @Failure 409 {object} handlers.ErrorResponse "child has already paid the whole amount"
+// @Failure 422 {object} handlers.ErrorResponse "insufficient funds"
+// @Router /fundraisers/{id}/payments [post]
+func (h *Handler) Pay(ctx *gin.Context) {
+	f, userID, ok := h.fundraiserOfCurrentUser(ctx)
+	if !ok {
+		return
+	}
+
+	var req PayRequest
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		handlers.Error(ctx, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	payment, err := h.fundraisers.Pay(ctx.Request.Context(), fundraiser.PayParams{
+		FundraiserID: f.ID,
+		ChildID:      req.ChildID,
+		PaidByID:     userID,
+		Amount:       req.Amount,
+	})
+	if errors.Is(err, fundraiser.ErrChildNotInClass) {
+		handlers.Error(ctx, http.StatusNotFound, "child not found")
+		return
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		fundraiserNotFound(ctx)
+		return
+	}
+	if errors.Is(err, fundraiser.ErrAlreadyPaid) {
+		handlers.Error(ctx, http.StatusConflict, err.Error())
+		return
+	}
+	if errors.Is(err, ledger.ErrInsufficientFunds) {
+		handlers.Error(ctx, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "pay into fundraiser", err)
+		return
+	}
+
+	ctx.JSON(http.StatusCreated, NewPayResponse(payment, h.logos.Store))
+}
+
+// @Tags fundraisers
+// @Param id path int true "fundraiser id"
+// @Success 200 {array} PaymentResponse "who paid for which child and when, newest first"
+// @Failure 401,404,500 {object} handlers.ErrorResponse
+// @Router /fundraisers/{id}/payments [get]
+func (h *Handler) ListPayments(ctx *gin.Context) {
+	f, _, ok := h.fundraiserOfCurrentUser(ctx)
+	if !ok {
+		return
+	}
+
+	list, err := h.fundraisers.ListPayments(ctx.Request.Context(), f.ID)
+	if err != nil {
+		handlers.InternalError(ctx, "list payments of fundraiser", err)
+		return
+	}
+
+	resp := make([]PaymentResponse, 0, len(list))
+	for i := range list {
+		resp = append(resp, NewPaymentResponse(&list[i], h.logos.Store))
+	}
+	ctx.JSON(http.StatusOK, resp)
 }
 
 func (h *Handler) swapLogo(fundraiserID int64) avatar.SwapFunc {

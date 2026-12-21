@@ -47,7 +47,7 @@ Every class gets a 6-character access code that the treasurer passes to parents 
 
 `GET /classes/{id}/children` lists the approved children with their birth dates and their parents' e-mails, and everyone in the class can see it. `DELETE /classes/{id}/children/{childId}` takes a child out of the class. The treasurer can remove any child, a parent only their own, which also withdraws a pending request.
 
-A child that is in a class can't be deleted (`409`) until it is removed from the class. Deleting a pending child deletes its request too.
+A child that is in a class can't be deleted (`409`) until it is removed from the class. A child that has been paid for in a fundraiser can't be deleted at all, so the history of payments stays complete. Deleting a pending child deletes its request too.
 
 ### Ledger
 
@@ -76,6 +76,10 @@ There is no financial target to set: every child owes `amountPerChild`, so `targ
 `PUT /fundraisers/{id}` takes the same fields without `classId`. `amountPerChild` can't change once someone has paid (`409`), the other fields always can. The logo has the same upload flow as avatars under `/fundraisers/{id}/logo` and is returned as `logoUrl`.
 
 `GET /fundraisers` lists the fundraisers of the user's classes, newest first, and `GET /fundraisers/{id}` returns one of them with `children`: every approved child of the class with its `paidAmount` and `status`, which is `unpaid`, `partial` or `paid`. The treasurer and the parents of approved children see a fundraiser; for anyone else it is `404`.
+
+`POST /fundraisers/{id}/payments` pays for an approved child of the class from the wallet of the current user, who can be any member of the class, so parents can pay for each other's children. It takes the `childId` and an `amount` in grosze. A child can be paid for in parts until `amountPerChild` is reached. The whole `amount` goes from the wallet to the fundraiser's account, and if it is more than the child still owes, the rest goes straight back as change in the same database transaction; so the wallet must hold the whole `amount` (`422` otherwise). In the wallet history both transfers are titled with the goal, with "Payment for …" and "Change for …" and the child's name as details. The response has the counted `amount`, the `change`, the child's `paidAmount` and `status`. Once the child has paid the whole amount, paying for it again is `409`.
+
+`GET /fundraisers/{id}/payments` lists who paid for which child, how much and when, newest first.
 
 ### Tests
 

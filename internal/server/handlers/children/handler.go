@@ -180,7 +180,7 @@ func (h *Handler) Delete(ctx *gin.Context) {
 		return
 	}
 	if errors.Is(err, gorm.ErrForeignKeyViolated) {
-		handlers.Error(ctx, http.StatusConflict, "child belongs to a class")
+		handlers.Error(ctx, http.StatusConflict, "child belongs to a class or has paid into a fundraiser")
 		return
 	}
 	if err != nil {

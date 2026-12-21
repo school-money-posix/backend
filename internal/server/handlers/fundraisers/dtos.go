@@ -109,11 +109,23 @@ func paymentStatus(paidAmount, amountPerChild int64) PaymentStatus {
 	}
 }
 
+type PersonResponse struct {
+	ID        int64   `json:"id"`
+	FirstName string  `json:"firstName"`
+	LastName  string  `json:"lastName"`
+	AvatarURL *string `json:"avatarUrl"`
+}
+
+func newChildResponse(c *model.Child, store storage.Storage) PersonResponse {
+	return PersonResponse{ID: c.ID, FirstName: c.FirstName, LastName: c.LastName, AvatarURL: avatar.URL(store, c.AvatarID)}
+}
+
+func newUserResponse(u *model.User, store storage.Storage) PersonResponse {
+	return PersonResponse{ID: u.ID, FirstName: u.FirstName, LastName: u.LastName, AvatarURL: avatar.URL(store, u.AvatarID)}
+}
+
 type ChildResponse struct {
-	ID         int64         `json:"id"`
-	FirstName  string        `json:"firstName"`
-	LastName   string        `json:"lastName"`
-	AvatarURL  *string       `json:"avatarUrl"`
+	PersonResponse
 	PaidAmount int64         `json:"paidAmount" example:"3500"`
 	Status     PaymentStatus `json:"status" enums:"unpaid,partial,paid"`
 }
@@ -128,15 +140,52 @@ func NewFundraiserDetailsResponse(f *model.Fundraiser, children []fundraiser.Chi
 		FundraiserResponse: NewFundraiserResponse(f, userID, store),
 		Children:           make([]ChildResponse, 0, len(children)),
 	}
-	for _, c := range children {
+	for i := range children {
+		c := &children[i]
 		resp.Children = append(resp.Children, ChildResponse{
-			ID:         c.ID,
-			FirstName:  c.FirstName,
-			LastName:   c.LastName,
-			AvatarURL:  avatar.URL(store, c.AvatarID),
-			PaidAmount: c.PaidAmount,
-			Status:     paymentStatus(c.PaidAmount, f.AmountPerChild),
+			PersonResponse: newChildResponse(&c.Child, store),
+			PaidAmount:     c.PaidAmount,
+			Status:         paymentStatus(c.PaidAmount, f.AmountPerChild),
 		})
 	}
 	return resp
+}
+
+type PayRequest struct {
+	ChildID int64 `json:"childId" binding:"required"`
+	Amount  int64 `json:"amount" binding:"required,gt=0,lte=10000000" example:"5000"`
+}
+
+type PaymentResponse struct {
+	ID        int64          `json:"id"`
+	Child     PersonResponse `json:"child"`
+	PaidBy    PersonResponse `json:"paidBy"`
+	Amount    int64          `json:"amount" example:"3500"`
+	CreatedAt time.Time      `json:"createdAt"`
+}
+
+func NewPaymentResponse(p *model.FundraiserPayment, store storage.Storage) PaymentResponse {
+	return PaymentResponse{
+		ID:        p.ID,
+		Child:     newChildResponse(&p.Child, store),
+		PaidBy:    newUserResponse(&p.PaidBy, store),
+		Amount:    p.Amount,
+		CreatedAt: p.CreatedAt,
+	}
+}
+
+type PayResponse struct {
+	PaymentResponse
+	Change     int64         `json:"change" example:"1500"`
+	PaidAmount int64         `json:"paidAmount" example:"4500"`
+	Status     PaymentStatus `json:"status" enums:"unpaid,partial,paid"`
+}
+
+func NewPayResponse(p *fundraiser.Payment, store storage.Storage) PayResponse {
+	return PayResponse{
+		PaymentResponse: NewPaymentResponse(&p.FundraiserPayment, store),
+		Change:          p.Change,
+		PaidAmount:      p.PaidAmount,
+		Status:          paymentStatus(p.PaidAmount, p.Fundraiser.AmountPerChild),
+	}
 }

@@ -3,6 +3,7 @@ package fundraiser
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/model"
@@ -74,12 +75,7 @@ func (r *fundraiserRepository) withTotals() gorm.ChainInterface[model.Fundraiser
 
 func (r *fundraiserRepository) Update(ctx context.Context, id int64, details model.Fundraiser) (*model.Fundraiser, error) {
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		f, err := gorm.G[model.Fundraiser](
-			tx,
-			clause.Locking{Strength: clause.LockingStrengthUpdate},
-		).
-			Where("id = ?", id).
-			First(ctx)
+		f, err := lockFundraiser(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -158,4 +154,121 @@ func (r *fundraiserRepository) SetLogoID(ctx context.Context, id int64, logoID *
 		return nil, gorm.ErrRecordNotFound
 	}
 	return old.LogoID, nil
+}
+
+func (r *fundraiserRepository) Pay(ctx context.Context, params PayParams) (*Payment, error) {
+	var payment Payment
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		f, err := lockFundraiser(ctx, tx, params.FundraiserID)
+		if err != nil {
+			return err
+		}
+
+		child, err := gorm.G[model.Child](tx).
+			Where(activeChildOf, f.ID).
+			Where("id = ?", params.ChildID).
+			First(ctx)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrChildNotInClass
+		}
+		if err != nil {
+			return err
+		}
+
+		paid, err := paidFor(tx, f.ID, child.ID)
+		if err != nil {
+			return err
+		}
+		remaining := f.AmountPerChild - paid
+		if remaining <= 0 {
+			return ErrAlreadyPaid
+		}
+
+		payer, err := gorm.G[model.User](tx).
+			Where("id = ?", params.PaidByID).
+			First(ctx)
+		if err != nil {
+			return err
+		}
+		if payer.WalletAccountID == nil {
+			return ledger.ErrInsufficientFunds
+		}
+
+		l := ledger.New(tx)
+		childName := child.FirstName + " " + child.LastName
+		transfer, err := l.Transfer(ctx, ledger.TransferParams{
+			FromAccountID: *payer.WalletAccountID,
+			ToAccountID:   f.AccountID,
+			Amount:        params.Amount,
+			Kind:          model.TransferKindTransfer,
+			Title:         f.Goal,
+			Details:       "Payment for " + childName,
+		})
+		if err != nil {
+			return err
+		}
+
+		counted := min(params.Amount, remaining)
+		if change := params.Amount - counted; change > 0 {
+			_, err := l.Transfer(ctx, ledger.TransferParams{
+				FromAccountID: f.AccountID,
+				ToAccountID:   *payer.WalletAccountID,
+				Amount:        change,
+				Kind:          model.TransferKindTransfer,
+				Title:         f.Goal,
+				Details:       "Change for " + childName,
+			})
+			if err != nil {
+				return err
+			}
+		}
+
+		payment.FundraiserPayment = model.FundraiserPayment{
+			FundraiserID: f.ID,
+			ChildID:      child.ID,
+			PaidByID:     payer.ID,
+			TransferID:   transfer.ID,
+			Amount:       counted,
+		}
+		if err := gorm.G[model.FundraiserPayment](tx).Create(ctx, &payment.FundraiserPayment); err != nil {
+			return err
+		}
+		payment.Fundraiser, payment.Child, payment.PaidBy = f, child, payer
+		payment.Change = params.Amount - counted
+		payment.PaidAmount = paid + counted
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &payment, nil
+}
+
+func (r *fundraiserRepository) ListPayments(ctx context.Context, id int64) ([]model.FundraiserPayment, error) {
+	return gorm.G[model.FundraiserPayment](r.db).
+		Preload("Child", nil).
+		Preload("PaidBy", nil).
+		Where("fundraiser_id = ?", id).
+		Order("id DESC").
+		Find(ctx)
+}
+
+func lockFundraiser(ctx context.Context, tx *gorm.DB, id int64) (model.Fundraiser, error) {
+	return gorm.G[model.Fundraiser](
+		tx,
+		clause.Locking{Strength: clause.LockingStrengthUpdate},
+	).
+		Where("id = ?", id).
+		First(ctx)
+}
+
+func paidFor(tx *gorm.DB, fundraiserID, childID int64) (int64, error) {
+	var paid int64
+	err := tx.
+		Model(&model.FundraiserPayment{}).
+		Select("coalesce(sum(amount), 0)").
+		Where("fundraiser_id = ? AND child_id = ?", fundraiserID, childID).
+		Scan(&paid).
+		Error
+	return paid, err
 }
