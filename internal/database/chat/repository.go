@@ -9,6 +9,7 @@ import (
 )
 
 type ChatRepository interface {
+	ClassChat(ctx context.Context, classID, userID int64) (*ClassChat, error)
 	ClassConversation(ctx context.Context, classID int64) (*model.Conversation, error)
 	DirectConversation(ctx context.Context, userID, otherID int64) (*model.Conversation, error)
 	GetConversation(ctx context.Context, id int64) (*model.Conversation, error)
@@ -25,6 +26,12 @@ type MessagePage struct {
 	Limit  int
 	Before int64
 	After  int64
+}
+
+// ClassChat is what a member of a class chat sees about it: the class, its treasurer and how many parents are in it.
+type ClassChat struct {
+	Class       model.Class
+	ParentCount int64
 }
 
 type chatRepository struct {

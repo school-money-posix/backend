@@ -96,3 +96,26 @@ func (r *chatRepository) Unread(ctx context.Context, conversationID, userID int6
 	).Scan(&unread).Error
 	return unread, err
 }
+
+// ClassChat returns the class chat for the treasurer or for a parent of a child that has joined the class.
+// Anyone else gets gorm.ErrRecordNotFound, the same as for a class that does not exist.
+func (r *chatRepository) ClassChat(ctx context.Context, classID, userID int64) (*ClassChat, error) {
+	c, err := gorm.G[model.Class](r.db).Preload("Treasurer", nil).
+		Where("id = @class AND (treasurer_id = @user OR EXISTS ("+activeParent+" AND cm.class_id = @class AND cp.user_id = @user))",
+			sql.Named("class", classID), sql.Named("user", userID)).
+		First(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var parents int64
+	err = r.db.WithContext(ctx).Raw(`SELECT count(DISTINCT cp.user_id) FROM class_memberships cm
+		JOIN child_parents cp ON cp.child_id = cm.child_id
+		WHERE cm.class_id = ? AND cm.joined_at IS NOT NULL`, classID).Scan(&parents).Error
+	if err != nil {
+		return nil, err
+	}
+	return &ClassChat{Class: c, ParentCount: parents}, nil
+}
+
+// activeParent starts a query over parents of children that have joined a class (not just asked to).
+const activeParent = `SELECT 1 FROM class_memberships cm JOIN child_parents cp ON cp.child_id = cm.child_id WHERE cm.joined_at IS NOT NULL`

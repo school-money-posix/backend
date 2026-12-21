@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"school-money-posix/backend/internal/database/chat"
+	"school-money-posix/backend/internal/database/child"
 	"school-money-posix/backend/internal/database/class"
 	"school-money-posix/backend/internal/database/dbtest"
 	"school-money-posix/backend/internal/database/user"
@@ -211,6 +213,63 @@ func newClass(t *testing.T, db *gorm.DB, treasurerID int64, name string) int64 {
 	c, err := class.NewClassRepository(db).Create(t.Context(), treasurerID, model.Class{Name: name, School: "SP 12"})
 	if err != nil {
 		t.Fatalf("create class: %v", err)
+	}
+	return c.ID
+}
+
+func TestClassChatAccess(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := chat.NewChatRepository(db)
+	classes := class.NewClassRepository(db)
+	treasurer, parent, pending, stranger := newUser(t, db, "t@example.com"), newUser(t, db, "p@example.com"), newUser(t, db, "q@example.com"), newUser(t, db, "s@example.com")
+	other := newUser(t, db, "o@example.com")
+	created, err := classes.Create(t.Context(), treasurer, model.Class{Name: "3B", School: "SP 12"})
+	if err != nil {
+		t.Fatalf("create class: %v", err)
+	}
+	classID, code := created.ID, created.AccessCode
+
+	joined := newChild(t, db, parent, "Ola")
+	if _, err := classes.Join(t.Context(), joined, parent, code); err != nil {
+		t.Fatalf("join: %v", err)
+	}
+	// a second parent of the same child must not be counted twice
+	if err := child.NewChildRepository(db).AddParent(t.Context(), joined, other); err != nil {
+		t.Fatalf("add parent: %v", err)
+	}
+	requested := newChild(t, db, pending, "Ala")
+	if err := db.Exec("UPDATE classes SET requires_approval = true WHERE id = ?", classID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := classes.Join(t.Context(), requested, pending, code); err != nil {
+		t.Fatalf("join request: %v", err)
+	}
+
+	for _, member := range []int64{treasurer, parent, other} {
+		got, err := repo.ClassChat(t.Context(), classID, member)
+		if err != nil {
+			t.Fatalf("ClassChat(user %d): %v", member, err)
+		}
+		if got.Class.ID != classID || got.Class.Treasurer.ID != treasurer || got.ParentCount != 2 {
+			t.Errorf("ClassChat(user %d) = class %d, treasurer %d, %d parents, want class %d, treasurer %d, 2 parents",
+				member, got.Class.ID, got.Class.Treasurer.ID, got.ParentCount, classID, treasurer)
+		}
+	}
+	for name, userID := range map[string]int64{"parent of a pending child": pending, "stranger": stranger} {
+		if _, err := repo.ClassChat(t.Context(), classID, userID); !errors.Is(err, gorm.ErrRecordNotFound) {
+			t.Errorf("ClassChat for %s: error = %v, want %v", name, err, gorm.ErrRecordNotFound)
+		}
+	}
+	if _, err := repo.ClassChat(t.Context(), 999, treasurer); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Errorf("ClassChat of a missing class: error = %v, want %v", err, gorm.ErrRecordNotFound)
+	}
+}
+
+func newChild(t *testing.T, db *gorm.DB, parentID int64, name string) int64 {
+	t.Helper()
+	c, err := child.NewChildRepository(db).Create(t.Context(), parentID, model.Child{FirstName: name, LastName: "Test", BirthDate: time.Now().AddDate(-8, 0, 0)})
+	if err != nil {
+		t.Fatalf("create child: %v", err)
 	}
 	return c.ID
 }
