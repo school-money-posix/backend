@@ -67,6 +67,16 @@ Every user has a wallet, which is a ledger account whose ID is stored in `users.
 
 `GET /wallet/transactions` lists the transactions of the wallet, newest first, with `limit` (1 to 100, default 20), `offset` and an optional `direction` (`in` or `out`) that keeps only incoming or outgoing money. Each item has its `kind` (`deposit`, `withdrawal` or `transfer`), a `direction` (`in` or `out`), a `status` (`pending` or `completed`), the `amount`, the `title`, the `details` (a second line, or `null`) and `createdAt`; `total` is the number of all transactions.
 
+### Chat
+
+There are two kinds of conversations, kept in the same `conversations` and `messages` tables. A class has one chat, created on first use, and two people have at most one direct conversation. `unread` is the number of messages from other people after the last one the user marked read.
+
+The class chat is for the treasurer and the parents of children that joined the class (a child still waiting for approval does not count). Everyone else gets `404`, as for a class that does not exist. `GET /classes/{id}/chat` returns the class, its treasurer, the number of parents and `unread`. `GET` and `POST /classes/{id}/chat/messages` list and send messages, `POST /classes/{id}/chat/read` marks the chat as read.
+
+`POST /conversations` takes a `userId` and returns the direct conversation with that person (`200` if it exists, `201` if it was just created, `403` if the user may not write to them). A parent or treasurer can write to the admins and to the treasurer and parents of their classes. An admin can start a conversation only with treasurers, but can answer anyone who wrote to them, and both people in an existing conversation can always write in it. `GET /conversations/candidates?q=` lists the people the user can start a conversation with, matched by name, class name or school, each with their `role` (`admin`, `treasurer` or `parent`) and the `className`, `school` and `childName` that apply. `GET /conversations?q=` lists the user's conversations, newest activity first, with the other person, the last message and `unread`. `GET /conversations/unread-count` is the total for the menu badge, direct conversations and class chats together.
+
+`GET` and `POST /conversations/{id}/messages` and `POST /conversations/{id}/read` work like the class chat ones, and a conversation that is not the user's is `404`. A message is trimmed and must be 1 to 2000 characters. Messages come oldest first: without parameters it is the latest `limit` (1 to 100, default 50), `before=<message id>` loads older ones and `after=<message id>` newer ones, which is how a client polls for new messages.
+
 ### Tests
 
 ```sh
