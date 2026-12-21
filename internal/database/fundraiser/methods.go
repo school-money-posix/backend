@@ -291,6 +291,32 @@ func paidFor(tx *gorm.DB, fundraiserID, childID int64) (int64, error) {
 	return paid, err
 }
 
+func RefundRemovedChild(ctx context.Context, tx *gorm.DB, classID, childID int64) error {
+	fundraisers, err := gorm.G[model.Fundraiser](
+		tx,
+		clause.Locking{Strength: clause.LockingStrengthUpdate},
+	).
+		Where("class_id = ?", classID).
+		Order("id").
+		Find(ctx)
+	if err != nil {
+		return err
+	}
+	for _, f := range fundraisers {
+		paid, err := paidFor(tx, f.ID, childID)
+		if err != nil {
+			return err
+		}
+		if paid == 0 {
+			continue
+		}
+		if err := refundChild(ctx, tx, f, childID, paid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func refundOverpaid(ctx context.Context, tx *gorm.DB, f model.Fundraiser) error {
 	var overpaid []struct {
 		ChildID int64

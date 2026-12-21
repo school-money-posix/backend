@@ -45,7 +45,7 @@ Every class gets a 6-character access code that the treasurer passes to parents 
 
 `GET /classes/{id}/join-requests` lists the pending children. The treasurer accepts one with `POST /classes/{id}/join-requests/{childId}/approve` and rejects one with `DELETE /classes/{id}/join-requests/{childId}`; a rejected child can ask again. Until a child is approved, its parents see the class in `GET /classes`, but `GET /classes/{id}` returns `404`.
 
-`GET /classes/{id}/children` lists the approved children with their birth dates and their parents' e-mails, and everyone in the class can see it. `DELETE /classes/{id}/children/{childId}` takes a child out of the class. The treasurer can remove any child, a parent only their own, which also withdraws a pending request.
+`GET /classes/{id}/children` lists the approved children with their birth dates and their parents' e-mails, and everyone in the class can see it. `DELETE /classes/{id}/children/{childId}` takes a child out of the class. The treasurer can remove any child, a parent only their own, which also withdraws a pending request. Everything paid for a removed child in the fundraisers of the class goes back to the wallets of whoever paid it, in the same transaction, as "Refund for …" transfers that show up in the payments of each fundraiser.
 
 A child that is in a class can't be deleted (`409`) until it is removed from the class. A child that has been paid for in a fundraiser can't be deleted at all, so the history of payments stays complete. Deleting a pending child deletes its request too.
 

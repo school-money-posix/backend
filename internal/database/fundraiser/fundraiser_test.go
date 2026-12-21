@@ -232,6 +232,76 @@ func TestRaisingAmountPerChildLetsPayTheDifference(t *testing.T) {
 	assertBalance(t, db, *parent.WalletAccountID, 4000)
 }
 
+func TestRemovingChildFromClassRefundsEverythingPaidForIt(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := fundraiser.NewFundraiserRepository(db)
+	alice, bob := createPayer(t, db, 10000), createPayer(t, db, 10000)
+	classID := createClass(t, db, createUser(t, db))
+	f, other := createFundraiser(t, repo, classID), createFundraiser(t, repo, classID)
+	ann, ben := createChild(t, db, alice.ID, "Ann"), createChild(t, db, bob.ID, "Ben")
+	joinClass(t, db, ann, classID, alice.ID, &startDate)
+	joinClass(t, db, ben, classID, bob.ID, &startDate)
+	for _, p := range []fundraiser.PayParams{payParams(f, ann, alice.ID, 2000), payParams(f, ann, bob.ID, 1000), payParams(f, ben, bob.ID, 4500), payParams(other, ann, alice.ID, 4500)} {
+		if _, err := repo.Pay(t.Context(), p); err != nil {
+			t.Fatalf("Pay: %v", err)
+		}
+	}
+
+	if err := class.NewClassRepository(db).RemoveChild(t.Context(), classID, ann); err != nil {
+		t.Fatalf("RemoveChild: %v", err)
+	}
+
+	assertBalance(t, db, *alice.WalletAccountID, 10000)
+	assertBalance(t, db, *bob.WalletAccountID, 5500)
+	assertBalance(t, db, f.AccountID, 4500)
+	assertBalance(t, db, other.AccountID, 0)
+
+	payments, err := repo.ListPayments(t.Context(), f.ID)
+	if err != nil {
+		t.Fatalf("ListPayments: %v", err)
+	}
+	if len(payments) != 5 || payments[0].ChildID != ann || payments[1].ChildID != ann {
+		t.Fatalf("ListPayments = %+v, want 3 payments and 2 refunds for Child %d", payments, ann)
+	}
+	toBob, toAlice := payments[0], payments[1]
+	if toAlice.PaidBy.ID != alice.ID || toAlice.Amount != -2000 || toBob.PaidBy.ID != bob.ID || toBob.Amount != -1000 {
+		t.Fatalf("refunds = %+v, want -2000 to User %d and -1000 to User %d", payments[:2], alice.ID, bob.ID)
+	}
+	assertTransfer(t, db, toAlice.TransferID, f.AccountID, *alice.WalletAccountID, 2000, "Refund for Ann Smith")
+	assertTransfer(t, db, toBob.TransferID, f.AccountID, *bob.WalletAccountID, 1000, "Refund for Ann Smith")
+
+	updated, err := repo.GetForUser(t.Context(), f.ID, bob.ID)
+	if err != nil {
+		t.Fatalf("GetForUser: %v", err)
+	}
+	if updated.ChildrenCount != 1 || updated.CollectedAmount != 4500 {
+		t.Fatalf("GetForUser = %d children, %d collected, want 1 and 4500", updated.ChildrenCount, updated.CollectedAmount)
+	}
+}
+
+func TestRemovingChildWithoutPaymentsRefundsNothing(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := fundraiser.NewFundraiserRepository(db)
+	parent := createPayer(t, db, 10000)
+	classID := createClass(t, db, createUser(t, db))
+	f := createFundraiser(t, repo, classID)
+	ann, ben := createChild(t, db, parent.ID, "Ann"), createChild(t, db, parent.ID, "Ben")
+	joinClass(t, db, ann, classID, parent.ID, &startDate)
+	joinClass(t, db, ben, classID, parent.ID, &startDate)
+	if _, err := repo.Pay(t.Context(), payParams(f, ann, parent.ID, 4500)); err != nil {
+		t.Fatalf("Pay: %v", err)
+	}
+
+	if err := class.NewClassRepository(db).RemoveChild(t.Context(), classID, ben); err != nil {
+		t.Fatalf("RemoveChild: %v", err)
+	}
+
+	if n := count(t, db, "fundraiser_payments"); n != 1 {
+		t.Fatalf("fundraiser_payments = %d, want only the payment for Ann", n)
+	}
+	assertBalance(t, db, f.AccountID, 4500)
+}
+
 func TestUpdateMissingFundraiser(t *testing.T) {
 	db := dbtest.DB(t)
 
