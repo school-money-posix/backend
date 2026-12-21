@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"school-money-posix/backend/internal/database/chat"
 	"school-money-posix/backend/internal/model"
 	"school-money-posix/backend/internal/server/handlers/avatar"
 	"school-money-posix/backend/internal/storage"
@@ -67,4 +68,47 @@ type ClassChatResponse struct {
 	Treasurer   PersonResponse `json:"treasurer"`
 	ParentCount int64          `json:"parentCount"`
 	Unread      int64          `json:"unread"`
+}
+
+// ParticipantResponse is a person with who they are to the user: an admin, a class treasurer or a parent in a class.
+type ParticipantResponse struct {
+	PersonResponse
+	Role      chat.Role `json:"role,omitempty" enums:"admin,treasurer,parent"`
+	ClassName string    `json:"className,omitempty" example:"3B"`
+	School    string    `json:"school,omitempty"`
+	ChildName string    `json:"childName,omitempty" example:"Ola"`
+}
+
+func newParticipantResponse(u *model.User, c chat.Context, store storage.Storage) ParticipantResponse {
+	return ParticipantResponse{PersonResponse: newPersonResponse(u, store), Role: c.Role, ClassName: c.ClassName, School: c.School, ChildName: c.ChildName}
+}
+
+type LastMessageResponse struct {
+	Body      string    `json:"body"`
+	CreatedAt time.Time `json:"createdAt"`
+	Mine      bool      `json:"mine"`
+}
+
+type ConversationResponse struct {
+	ID          int64                `json:"id"`
+	Participant ParticipantResponse  `json:"participant"`
+	LastMessage *LastMessageResponse `json:"lastMessage"`
+	Unread      int64                `json:"unread"`
+}
+
+type ConversationsResponse struct {
+	// Newest activity first, conversations without messages last.
+	Conversations []ConversationResponse `json:"conversations"`
+}
+
+type StartConversationRequest struct {
+	UserID int64 `json:"userId" binding:"required,min=1" example:"12"`
+}
+
+type CandidatesResponse struct {
+	Candidates []ParticipantResponse `json:"candidates"`
+}
+
+type UnreadResponse struct {
+	Unread int64 `json:"unread"`
 }

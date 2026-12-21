@@ -35,10 +35,18 @@ type fakeChats struct {
 	page     chat.MessagePage
 	read     []int64
 	unread   int64
+
+	direct     []chat.DirectConversation // conversations of piotrID
+	candidates []chat.Candidate
+	allowed    map[int64]bool // who piotrID may start a conversation with
+	describe   map[int64]chat.Context
+	started    []int64
+	query      string
+	total      int64
 }
 
 func newChats() *fakeChats {
-	return &fakeChats{members: map[int64]bool{annaID: true, piotrID: true}}
+	return &fakeChats{members: map[int64]bool{annaID: true, piotrID: true}, allowed: map[int64]bool{}}
 }
 
 func (f *fakeChats) ClassChat(_ context.Context, id, userID int64) (*chat.ClassChat, error) {
@@ -246,4 +254,53 @@ func assertJSON(t *testing.T, got, want any) {
 	if string(g) != string(w) {
 		t.Fatalf("got %s, want %s", g, w)
 	}
+}
+
+func (f *fakeChats) DirectConversation(_ context.Context, _, otherID int64) (*model.Conversation, error) {
+	f.started = append(f.started, otherID)
+	f.direct = append(f.direct, chat.DirectConversation{ID: 40 + otherID, Other: model.User{ID: otherID, FirstName: "New", LastName: "Person"}})
+	return &model.Conversation{ID: 40 + otherID}, nil
+}
+
+func (f *fakeChats) FindDirect(_ context.Context, _, otherID int64) (*model.Conversation, error) {
+	for _, d := range f.direct {
+		if d.Other.ID == otherID {
+			return &model.Conversation{ID: d.ID}, nil
+		}
+	}
+	return nil, gorm.ErrRecordNotFound
+}
+
+func (f *fakeChats) GetDirect(_ context.Context, id, userID int64) (*chat.DirectConversation, error) {
+	if userID != piotrID {
+		return nil, gorm.ErrRecordNotFound
+	}
+	for _, d := range f.direct {
+		if d.ID == id {
+			return &d, nil
+		}
+	}
+	return nil, gorm.ErrRecordNotFound
+}
+
+func (f *fakeChats) ListDirect(_ context.Context, _ int64, query string) ([]chat.DirectConversation, error) {
+	f.query = query
+	return f.direct, f.err
+}
+
+func (f *fakeChats) Candidates(_ context.Context, _ int64, query string) ([]chat.Candidate, error) {
+	f.query = query
+	return f.candidates, f.err
+}
+
+func (f *fakeChats) CanStartDirect(_ context.Context, _, otherID int64) (bool, error) {
+	return f.allowed[otherID], nil
+}
+
+func (f *fakeChats) DescribeUsers(context.Context, []int64) (map[int64]chat.Context, error) {
+	return f.describe, nil
+}
+
+func (f *fakeChats) TotalUnread(context.Context, int64) (int64, error) {
+	return f.total, f.err
 }

@@ -19,6 +19,14 @@ import (
 type chatStore interface {
 	ClassChat(ctx context.Context, classID, userID int64) (*chat.ClassChat, error)
 	ClassConversation(ctx context.Context, classID int64) (*model.Conversation, error)
+	DirectConversation(ctx context.Context, userID, otherID int64) (*model.Conversation, error)
+	FindDirect(ctx context.Context, userID, otherID int64) (*model.Conversation, error)
+	GetDirect(ctx context.Context, id, userID int64) (*chat.DirectConversation, error)
+	ListDirect(ctx context.Context, userID int64, query string) ([]chat.DirectConversation, error)
+	Candidates(ctx context.Context, userID int64, query string) ([]chat.Candidate, error)
+	CanStartDirect(ctx context.Context, userID, otherID int64) (bool, error)
+	DescribeUsers(ctx context.Context, userIDs []int64) (map[int64]chat.Context, error)
+	TotalUnread(ctx context.Context, userID int64) (int64, error)
 	CreateMessage(ctx context.Context, conversationID, senderID int64, body string) (*model.Message, error)
 	ListMessages(ctx context.Context, conversationID int64, page chat.MessagePage) ([]model.Message, error)
 	MarkRead(ctx context.Context, conversationID, userID int64) error
@@ -40,6 +48,15 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g.GET("/messages", h.ListClassMessages)
 	g.POST("/messages", h.SendClassMessage)
 	g.POST("/read", h.ReadClassChat)
+
+	c := r.Group("/conversations")
+	c.GET("", h.ListConversations)
+	c.POST("", h.StartConversation)
+	c.GET("/candidates", h.ListCandidates)
+	c.GET("/unread-count", h.UnreadCount)
+	c.GET("/:id/messages", h.ListConversationMessages)
+	c.POST("/:id/messages", h.SendConversationMessage)
+	c.POST("/:id/read", h.ReadConversation)
 }
 
 // @Summary Class chat header
