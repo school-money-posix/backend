@@ -1,0 +1,216 @@
+package chat_test
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+
+	"school-money-posix/backend/internal/database/chat"
+	"school-money-posix/backend/internal/database/class"
+	"school-money-posix/backend/internal/database/dbtest"
+	"school-money-posix/backend/internal/database/user"
+	"school-money-posix/backend/internal/model"
+
+	"gorm.io/gorm"
+)
+
+func TestMain(m *testing.M) {
+	dbtest.Main(m)
+}
+
+func TestClassConversationIsCreatedOnce(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := chat.NewChatRepository(db)
+	treasurer := newUser(t, db, "anna@example.com")
+	class3B, class4A := newClass(t, db, treasurer, "3B"), newClass(t, db, treasurer, "4A")
+
+	first, err := repo.ClassConversation(t.Context(), class3B)
+	if err != nil {
+		t.Fatalf("ClassConversation: %v", err)
+	}
+	if first.Kind != model.ConversationKindClass || first.ClassID == nil || *first.ClassID != class3B {
+		t.Fatalf("ClassConversation = %+v, want the class conversation of class %d", first, class3B)
+	}
+	again, err := repo.ClassConversation(t.Context(), class3B)
+	if err != nil || again.ID != first.ID {
+		t.Fatalf("second ClassConversation = %+v, %v, want conversation %d again", again, err, first.ID)
+	}
+	other, err := repo.ClassConversation(t.Context(), class4A)
+	if err != nil || other.ID == first.ID {
+		t.Fatalf("ClassConversation of another class = %+v, %v, want a different conversation", other, err)
+	}
+}
+
+func TestDirectConversationIsOnePerPair(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := chat.NewChatRepository(db)
+	anna, piotr, marek := newUser(t, db, "anna@example.com"), newUser(t, db, "piotr@example.com"), newUser(t, db, "marek@example.com")
+
+	first, err := repo.DirectConversation(t.Context(), piotr, anna)
+	if err != nil {
+		t.Fatalf("DirectConversation: %v", err)
+	}
+	if first.Kind != model.ConversationKindDirect || *first.UserLowID != min(anna, piotr) || *first.UserHighID != max(anna, piotr) {
+		t.Fatalf("DirectConversation = %+v, want the users stored lowest ID first", first)
+	}
+	reversed, err := repo.DirectConversation(t.Context(), anna, piotr)
+	if err != nil || reversed.ID != first.ID {
+		t.Fatalf("DirectConversation in the other order = %+v, %v, want conversation %d", reversed, err, first.ID)
+	}
+	other, err := repo.DirectConversation(t.Context(), anna, marek)
+	if err != nil || other.ID == first.ID {
+		t.Fatalf("DirectConversation with someone else = %+v, %v, want a different conversation", other, err)
+	}
+	if _, err := repo.DirectConversation(t.Context(), anna, anna); err == nil {
+		t.Fatal("DirectConversation with yourself succeeded")
+	}
+}
+
+func TestGetConversationNotFound(t *testing.T) {
+	_, err := chat.NewChatRepository(dbtest.DB(t)).GetConversation(t.Context(), 999)
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("GetConversation error = %v, want %v", err, gorm.ErrRecordNotFound)
+	}
+}
+
+func TestListMessagesPaging(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := chat.NewChatRepository(db)
+	anna, piotr := newUser(t, db, "anna@example.com"), newUser(t, db, "piotr@example.com")
+	conversation, err := repo.DirectConversation(t.Context(), anna, piotr)
+	if err != nil {
+		t.Fatalf("DirectConversation: %v", err)
+	}
+	ids := make([]int64, 0, 5)
+	for i := 1; i <= 5; i++ {
+		sender := anna
+		if i%2 == 0 {
+			sender = piotr
+		}
+		m, err := repo.CreateMessage(t.Context(), conversation.ID, sender, fmt.Sprintf("message %d", i))
+		if err != nil {
+			t.Fatalf("CreateMessage: %v", err)
+		}
+		ids = append(ids, m.ID)
+	}
+
+	for _, tt := range []struct {
+		name string
+		page chat.MessagePage
+		want []int64
+	}{
+		{"latest", chat.MessagePage{Limit: 2}, ids[3:5]},
+		{"everything", chat.MessagePage{Limit: 50}, ids},
+		{"older than a message", chat.MessagePage{Limit: 2, Before: ids[3]}, ids[1:3]},
+		{"older than the first", chat.MessagePage{Limit: 2, Before: ids[0]}, nil},
+		{"newer than a message", chat.MessagePage{Limit: 2, After: ids[1]}, ids[2:4]},
+		{"newer than the last", chat.MessagePage{Limit: 2, After: ids[4]}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := repo.ListMessages(t.Context(), conversation.ID, tt.page)
+			if err != nil {
+				t.Fatalf("ListMessages: %v", err)
+			}
+			var gotIDs []int64
+			for _, m := range got {
+				gotIDs = append(gotIDs, m.ID)
+				if m.Sender.ID != m.SenderID || m.Sender.FirstName == "" {
+					t.Errorf("message %d has no sender loaded: %+v", m.ID, m.Sender)
+				}
+			}
+			if !slices.Equal(gotIDs, tt.want) {
+				t.Fatalf("ListMessages = %v, want %v", gotIDs, tt.want)
+			}
+		})
+	}
+
+	other, err := repo.DirectConversation(t.Context(), anna, newUser(t, db, "marek@example.com"))
+	if err != nil {
+		t.Fatalf("DirectConversation: %v", err)
+	}
+	if got, err := repo.ListMessages(t.Context(), other.ID, chat.MessagePage{Limit: 50}); err != nil || len(got) != 0 {
+		t.Fatalf("ListMessages of another conversation = %v, %v, want nothing", got, err)
+	}
+}
+
+func TestCreateMessageRejectsBlankBody(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := chat.NewChatRepository(db)
+	anna, piotr := newUser(t, db, "anna@example.com"), newUser(t, db, "piotr@example.com")
+	conversation, err := repo.DirectConversation(t.Context(), anna, piotr)
+	if err != nil {
+		t.Fatalf("DirectConversation: %v", err)
+	}
+	for _, body := range []string{"", "   ", "\n\t "} {
+		if _, err := repo.CreateMessage(t.Context(), conversation.ID, anna, body); err == nil {
+			t.Errorf("CreateMessage(%q) succeeded, want an error", body)
+		}
+	}
+}
+
+func TestUnreadAndMarkRead(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := chat.NewChatRepository(db)
+	anna, piotr := newUser(t, db, "anna@example.com"), newUser(t, db, "piotr@example.com")
+	conversation, err := repo.DirectConversation(t.Context(), anna, piotr)
+	if err != nil {
+		t.Fatalf("DirectConversation: %v", err)
+	}
+	send := func(sender int64) {
+		t.Helper()
+		if _, err := repo.CreateMessage(t.Context(), conversation.ID, sender, "hello"); err != nil {
+			t.Fatalf("CreateMessage: %v", err)
+		}
+	}
+	assertUnread := func(userID int64, want int64) {
+		t.Helper()
+		got, err := repo.Unread(t.Context(), conversation.ID, userID)
+		if err != nil || got != want {
+			t.Fatalf("Unread(user %d) = %d, %v, want %d", userID, got, err, want)
+		}
+	}
+
+	assertUnread(piotr, 0)
+	if err := repo.MarkRead(t.Context(), conversation.ID, piotr); err != nil {
+		t.Fatalf("MarkRead of an empty conversation: %v", err)
+	}
+	send(anna)
+	send(anna)
+	send(piotr)
+	assertUnread(piotr, 2)
+	assertUnread(anna, 1)
+
+	if err := repo.MarkRead(t.Context(), conversation.ID, piotr); err != nil {
+		t.Fatalf("MarkRead: %v", err)
+	}
+	assertUnread(piotr, 0)
+	assertUnread(anna, 1)
+
+	send(anna)
+	assertUnread(piotr, 1)
+	for range 2 {
+		if err := repo.MarkRead(t.Context(), conversation.ID, piotr); err != nil {
+			t.Fatalf("MarkRead again: %v", err)
+		}
+	}
+	assertUnread(piotr, 0)
+}
+
+func newUser(t *testing.T, db *gorm.DB, email string) int64 {
+	t.Helper()
+	u, err := user.NewUserRepository(db).Create(t.Context(), user.CreateUserParams{FirstName: "Test", LastName: "User", Email: email, PasswordHash: "hash"})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	return u.ID
+}
+
+func newClass(t *testing.T, db *gorm.DB, treasurerID int64, name string) int64 {
+	t.Helper()
+	c, err := class.NewClassRepository(db).Create(t.Context(), treasurerID, model.Class{Name: name, School: "SP 12"})
+	if err != nil {
+		t.Fatalf("create class: %v", err)
+	}
+	return c.ID
+}
