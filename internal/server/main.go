@@ -10,11 +10,13 @@ import (
 	"school-money-posix/backend/internal/cache/token"
 	"school-money-posix/backend/internal/config"
 	"school-money-posix/backend/internal/database"
+	"school-money-posix/backend/internal/database/chat"
 	"school-money-posix/backend/internal/database/child"
 	"school-money-posix/backend/internal/database/class"
 	"school-money-posix/backend/internal/database/user"
 	"school-money-posix/backend/internal/database/wallet"
 	"school-money-posix/backend/internal/server/handlers/auth"
+	chatHandlers "school-money-posix/backend/internal/server/handlers/chat"
 	"school-money-posix/backend/internal/server/handlers/children"
 	"school-money-posix/backend/internal/server/handlers/classes"
 	"school-money-posix/backend/internal/server/handlers/users"
@@ -63,6 +65,7 @@ func Run(cfg *config.Config) error {
 	classesHandler := classes.NewHandler(classRepo, childRepo, store)
 	walletRepo := wallet.NewWalletRepository(db)
 	walletHandler := walletHandlers.NewHandler(walletRepo)
+	chatHandler := chatHandlers.NewHandler(chat.NewChatRepository(db), store)
 
 	r := gin.Default()
 
@@ -82,6 +85,7 @@ func Run(cfg *config.Config) error {
 	childrenHandler.RegisterRoutes(protected)
 	classesHandler.RegisterRoutes(protected)
 	walletHandler.RegisterRoutes(protected)
+	chatHandler.RegisterRoutes(protected)
 
 	addr := cfg.Server.Addr()
 	slog.Info("starting server", "addr", addr)
