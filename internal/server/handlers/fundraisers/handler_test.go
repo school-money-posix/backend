@@ -52,9 +52,9 @@ type fakeFundraisers struct {
 	updateErr   error
 	payErr      error
 	children    []fundraiser.Child
-	payment     *fundraiser.Payment
+	payment     *fundraiser.PayResult
 	paid        []fundraiser.PayParams
-	payments    []model.FundraiserPayment
+	payments    []fundraiser.Payment
 	fundraisers map[int64]*model.Fundraiser
 	nextID      int64
 }
@@ -142,7 +142,7 @@ func (f *fakeFundraisers) SetLogoID(_ context.Context, id int64, logoID *string)
 	return old, nil
 }
 
-func (f *fakeFundraisers) Pay(_ context.Context, params fundraiser.PayParams) (*fundraiser.Payment, error) {
+func (f *fakeFundraisers) Pay(_ context.Context, params fundraiser.PayParams) (*fundraiser.PayResult, error) {
 	if f.payErr != nil {
 		return nil, f.payErr
 	}
@@ -150,7 +150,7 @@ func (f *fakeFundraisers) Pay(_ context.Context, params fundraiser.PayParams) (*
 	return f.payment, nil
 }
 
-func (f *fakeFundraisers) ListPayments(_ context.Context, id int64) ([]model.FundraiserPayment, error) {
+func (f *fakeFundraisers) ListPayments(_ context.Context, id int64) ([]fundraiser.Payment, error) {
 	return f.payments, f.err
 }
 
@@ -388,14 +388,13 @@ func TestUpdateFundraiserRejected(t *testing.T) {
 		updateErr error
 		status    int
 	}{
-		"invalid body":          {fundraisersPath + "/1", `{"goal":"Cinema"}`, annaID, nil, http.StatusBadRequest},
-		"end before start":      {fundraisersPath + "/1", strings.Replace(validBody, "2027-01-31", "2027-01-01", 1), annaID, nil, http.StatusBadRequest},
-		"amount after payments": {fundraisersPath + "/1", validBody, annaID, fundraiser.ErrAmountPerChildLocked, http.StatusConflict},
-		"deleted meanwhile":     {fundraisersPath + "/1", validBody, annaID, gorm.ErrRecordNotFound, http.StatusNotFound},
-		"parent of the class":   {fundraisersPath + "/1", validBody, piotrID, nil, http.StatusForbidden},
-		"not a member":          {fundraisersPath + "/1", validBody, marekID, nil, http.StatusNotFound},
-		"missing fundraiser":    {fundraisersPath + "/99", validBody, annaID, nil, http.StatusNotFound},
-		"unauthorized":          {fundraisersPath + "/1", validBody, 0, nil, http.StatusUnauthorized},
+		"invalid body":        {fundraisersPath + "/1", `{"goal":"Cinema"}`, annaID, nil, http.StatusBadRequest},
+		"end before start":    {fundraisersPath + "/1", strings.Replace(validBody, "2027-01-31", "2027-01-01", 1), annaID, nil, http.StatusBadRequest},
+		"deleted meanwhile":   {fundraisersPath + "/1", validBody, annaID, gorm.ErrRecordNotFound, http.StatusNotFound},
+		"parent of the class": {fundraisersPath + "/1", validBody, piotrID, nil, http.StatusForbidden},
+		"not a member":        {fundraisersPath + "/1", validBody, marekID, nil, http.StatusNotFound},
+		"missing fundraiser":  {fundraisersPath + "/99", validBody, annaID, nil, http.StatusNotFound},
+		"unauthorized":        {fundraisersPath + "/1", validBody, 0, nil, http.StatusUnauthorized},
 	}
 
 	for name, tt := range tests {
@@ -550,10 +549,13 @@ func logoFixture() *fakeFundraisers {
 func TestPayForChild(t *testing.T) {
 	fundraisers := newFundraisers()
 	fr := fundraisers.add()
-	fundraisers.payment = &fundraiser.Payment{
-		FundraiserPayment: model.FundraiserPayment{ID: 31, Fundraiser: *fr, Child: ola, PaidBy: piotr, Amount: 3500, CreatedAt: paidAt},
-		Change:            1500,
-		PaidAmount:        4500,
+	fundraisers.payment = &fundraiser.PayResult{
+		Payment: fundraiser.Payment{
+			FundraiserPayment: model.FundraiserPayment{ID: 31, Fundraiser: *fr, Child: ola, Amount: 3500, CreatedAt: paidAt},
+			PaidBy:            piotr,
+		},
+		Change:     1500,
+		PaidAmount: 4500,
 	}
 
 	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodPost, paymentsPath, validPayment, piotrID), http.StatusCreated)
@@ -581,9 +583,12 @@ func TestPayForChild(t *testing.T) {
 func TestPayPartOfTheAmount(t *testing.T) {
 	fundraisers := newFundraisers()
 	fr := fundraisers.add()
-	fundraisers.payment = &fundraiser.Payment{
-		FundraiserPayment: model.FundraiserPayment{ID: 31, Fundraiser: *fr, Child: ola, PaidBy: anna, Amount: 1000, CreatedAt: paidAt},
-		PaidAmount:        1000,
+	fundraisers.payment = &fundraiser.PayResult{
+		Payment: fundraiser.Payment{
+			FundraiserPayment: model.FundraiserPayment{ID: 31, Fundraiser: *fr, Child: ola, Amount: 1000, CreatedAt: paidAt},
+			PaidBy:            anna,
+		},
+		PaidAmount: 1000,
 	}
 
 	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodPost, paymentsPath, `{"childId":11,"amount":1000}`, annaID), http.StatusCreated)
@@ -635,15 +640,23 @@ func TestPayRejected(t *testing.T) {
 func TestListPayments(t *testing.T) {
 	fundraisers := newFundraisers()
 	fundraisers.add()
-	fundraisers.payments = []model.FundraiserPayment{
-		{ID: 32, Child: ola, PaidBy: anna, Amount: 1000, CreatedAt: paidAt.Add(time.Hour)},
-		{ID: 31, Child: ola, PaidBy: piotr, Amount: 3500, CreatedAt: paidAt},
+	fundraisers.payments = []fundraiser.Payment{
+		{FundraiserPayment: model.FundraiserPayment{ID: 33, Child: ola, Amount: -500, CreatedAt: paidAt.Add(2 * time.Hour)}, PaidBy: piotr},
+		{FundraiserPayment: model.FundraiserPayment{ID: 32, Child: ola, Amount: 1000, CreatedAt: paidAt.Add(time.Hour)}, PaidBy: anna},
+		{FundraiserPayment: model.FundraiserPayment{ID: 31, Child: ola, Amount: 3500, CreatedAt: paidAt}, PaidBy: piotr},
 	}
 
 	got := decode[[]map[string]any](t, serve(t, fundraisers, http.MethodGet, paymentsPath, "", piotrID), http.StatusOK)
 
 	child := map[string]any{"id": 11.0, "firstName": "Ola", "lastName": "Nowak", "avatarUrl": nil}
 	want := []map[string]any{
+		{
+			"id":        33.0,
+			"child":     child,
+			"paidBy":    map[string]any{"id": 2.0, "firstName": "Piotr", "lastName": "Nowak", "avatarUrl": nil},
+			"amount":    -500.0,
+			"createdAt": "2027-01-12T11:00:00Z",
+		},
 		{
 			"id":        32.0,
 			"child":     child,

@@ -27,8 +27,8 @@ type fundraiserStore interface {
 	Update(ctx context.Context, id int64, details model.Fundraiser) (*model.Fundraiser, error)
 	ListChildren(ctx context.Context, id int64) ([]fundraiser.Child, error)
 	SetLogoID(ctx context.Context, id int64, logoID *string) (*string, error)
-	Pay(ctx context.Context, params fundraiser.PayParams) (*fundraiser.Payment, error)
-	ListPayments(ctx context.Context, id int64) ([]model.FundraiserPayment, error)
+	Pay(ctx context.Context, params fundraiser.PayParams) (*fundraiser.PayResult, error)
+	ListPayments(ctx context.Context, id int64) ([]fundraiser.Payment, error)
 }
 
 type classStore interface {
@@ -158,7 +158,6 @@ func (h *Handler) Get(ctx *gin.Context) {
 // @Param body body FundraiserRequest true "dates are YYYY-MM-DD and amountPerChild is in grosze"
 // @Success 200 {object} FundraiserResponse
 // @Failure 400,401,403,404,500 {object} handlers.ErrorResponse
-// @Failure 409 {object} handlers.ErrorResponse "amount per child cannot change after the first payment"
 // @Router /fundraisers/{id} [put]
 func (h *Handler) Update(ctx *gin.Context) {
 	f, userID, ok := h.fundraiserOfTreasurer(ctx)
@@ -180,10 +179,6 @@ func (h *Handler) Update(ctx *gin.Context) {
 	updated, err := h.fundraisers.Update(ctx.Request.Context(), f.ID, changed)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		fundraiserNotFound(ctx)
-		return
-	}
-	if errors.Is(err, fundraiser.ErrAmountPerChildLocked) {
-		handlers.Error(ctx, http.StatusConflict, err.Error())
 		return
 	}
 	if err != nil {
@@ -289,7 +284,7 @@ func (h *Handler) Pay(ctx *gin.Context) {
 
 // @Tags fundraisers
 // @Param id path int true "fundraiser id"
-// @Success 200 {array} PaymentResponse "who paid for which child and when, newest first"
+// @Success 200 {array} PaymentResponse "who paid for which child and when, newest first; refunds have a negative amount"
 // @Failure 401,404,500 {object} handlers.ErrorResponse
 // @Router /fundraisers/{id}/payments [get]
 func (h *Handler) ListPayments(ctx *gin.Context) {

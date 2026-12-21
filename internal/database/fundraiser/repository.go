@@ -10,9 +10,8 @@ import (
 )
 
 var (
-	ErrAmountPerChildLocked = errors.New("amount per child cannot change after the first payment")
-	ErrChildNotInClass      = errors.New("child is not in the class of the fundraiser")
-	ErrAlreadyPaid          = errors.New("child has already paid the whole amount")
+	ErrChildNotInClass = errors.New("child is not in the class of the fundraiser")
+	ErrAlreadyPaid     = errors.New("child has already paid the whole amount")
 )
 
 type FundraiserRepository interface {
@@ -22,8 +21,8 @@ type FundraiserRepository interface {
 	Update(ctx context.Context, id int64, details model.Fundraiser) (*model.Fundraiser, error)
 	ListChildren(ctx context.Context, id int64) ([]Child, error)
 	SetLogoID(ctx context.Context, id int64, logoID *string) (*string, error)
-	Pay(ctx context.Context, params PayParams) (*Payment, error)
-	ListPayments(ctx context.Context, id int64) ([]model.FundraiserPayment, error)
+	Pay(ctx context.Context, params PayParams) (*PayResult, error)
+	ListPayments(ctx context.Context, id int64) ([]Payment, error)
 }
 
 type Child struct {
@@ -40,6 +39,11 @@ type PayParams struct {
 
 type Payment struct {
 	model.FundraiserPayment
+	PaidBy model.User
+}
+
+type PayResult struct {
+	Payment
 	Change     int64
 	PaidAmount int64
 }

@@ -164,7 +164,7 @@ type PaymentResponse struct {
 	CreatedAt time.Time      `json:"createdAt"`
 }
 
-func NewPaymentResponse(p *model.FundraiserPayment, store storage.Storage) PaymentResponse {
+func NewPaymentResponse(p *fundraiser.Payment, store storage.Storage) PaymentResponse {
 	return PaymentResponse{
 		ID:        p.ID,
 		Child:     newChildResponse(&p.Child, store),
@@ -181,11 +181,11 @@ type PayResponse struct {
 	Status     PaymentStatus `json:"status" enums:"unpaid,partial,paid"`
 }
 
-func NewPayResponse(p *fundraiser.Payment, store storage.Storage) PayResponse {
+func NewPayResponse(r *fundraiser.PayResult, store storage.Storage) PayResponse {
 	return PayResponse{
-		PaymentResponse: NewPaymentResponse(&p.FundraiserPayment, store),
-		Change:          p.Change,
-		PaidAmount:      p.PaidAmount,
-		Status:          paymentStatus(p.PaidAmount, p.Fundraiser.AmountPerChild),
+		PaymentResponse: NewPaymentResponse(&r.Payment, store),
+		Change:          r.Change,
+		PaidAmount:      r.PaidAmount,
+		Status:          paymentStatus(r.PaidAmount, r.Fundraiser.AmountPerChild),
 	}
 }
