@@ -1,6 +1,7 @@
 package chat_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -213,4 +214,163 @@ func equal(a, b []int64) bool {
 		}
 	}
 	return true
+}
+
+func (s school) say(t *testing.T, conversationID, sender int64, body string) {
+	t.Helper()
+	if _, err := s.repo.CreateMessage(t.Context(), conversationID, sender, body); err != nil {
+		t.Fatalf("CreateMessage: %v", err)
+	}
+}
+
+func (s school) direct(t *testing.T, a, b int64) int64 {
+	t.Helper()
+	c, err := s.repo.DirectConversation(t.Context(), a, b)
+	if err != nil {
+		t.Fatalf("DirectConversation: %v", err)
+	}
+	return c.ID
+}
+
+func TestListDirect(t *testing.T) {
+	s := newSchool(t)
+	withAnna, withMarek, withAdam := s.direct(t, s.piotr, s.anna), s.direct(t, s.piotr, s.marek), s.direct(t, s.piotr, s.adam)
+	s.direct(t, s.anna, s.marek) // not Piotr's
+	s.say(t, withAnna, s.anna, "first")
+	s.say(t, withMarek, s.marek, "hi")
+	s.say(t, withAnna, s.anna, "second")
+	s.say(t, withAnna, s.piotr, "reply")
+
+	got, err := s.repo.ListDirect(t.Context(), s.piotr, "")
+	if err != nil {
+		t.Fatalf("ListDirect: %v", err)
+	}
+	var order []int64
+	for _, d := range got {
+		order = append(order, d.ID)
+	}
+	if !equal(order, []int64{withAnna, withMarek, withAdam}) {
+		t.Fatalf("conversations = %v, want newest message first and the empty one last: %v", order, []int64{withAnna, withMarek, withAdam})
+	}
+	if got[0].Other.ID != s.anna || got[0].Last == nil || got[0].Last.Body != "reply" || got[0].Unread != 2 {
+		t.Errorf("first = other %d, last %+v, unread %d, want Anna, \"reply\", 2 unread", got[0].Other.ID, got[0].Last, got[0].Unread)
+	}
+	if got[1].Other.ID != s.marek || got[1].Unread != 1 {
+		t.Errorf("second = other %d, unread %d, want Marek, 1", got[1].Other.ID, got[1].Unread)
+	}
+	if got[2].Other.ID != s.adam || got[2].Last != nil || got[2].Unread != 0 {
+		t.Errorf("third = other %d, last %+v, unread %d, want the empty one with Adam", got[2].Other.ID, got[2].Last, got[2].Unread)
+	}
+
+	if err := s.repo.MarkRead(t.Context(), withAnna, s.piotr); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.repo.ListDirect(t.Context(), s.piotr, "")
+	if got[0].Unread != 0 {
+		t.Errorf("unread after reading = %d, want 0", got[0].Unread)
+	}
+
+	for query, want := range map[string][]int64{"kowal": {withAnna}, "ANNA": {withAnna}, "zielinski marek": {withMarek}, "marek zielinski": {withMarek}, "zofia": nil, "%": nil} {
+		got, err := s.repo.ListDirect(t.Context(), s.piotr, query)
+		if err != nil {
+			t.Fatalf("ListDirect(%q): %v", query, err)
+		}
+		var ids []int64
+		for _, d := range got {
+			ids = append(ids, d.ID)
+		}
+		if !equal(ids, want) {
+			t.Errorf("ListDirect(%q) = %v, want %v", query, ids, want)
+		}
+	}
+}
+
+func TestListDirectOfNewUserIsEmpty(t *testing.T) {
+	s := newSchool(t)
+	got, err := s.repo.ListDirect(t.Context(), s.zofia, "")
+	if err != nil || len(got) != 0 {
+		t.Fatalf("ListDirect = %v, %v, want nothing", got, err)
+	}
+}
+
+func TestGetAndFindDirect(t *testing.T) {
+	s := newSchool(t)
+	id := s.direct(t, s.piotr, s.anna)
+
+	for _, me := range []int64{s.piotr, s.anna} {
+		got, err := s.repo.GetDirect(t.Context(), id, me)
+		if err != nil || got.ID != id {
+			t.Fatalf("GetDirect(user %d) = %+v, %v", me, got, err)
+		}
+		if want := s.piotr + s.anna - me; got.Other.ID != want {
+			t.Errorf("GetDirect(user %d) other = %d, want %d", me, got.Other.ID, want)
+		}
+	}
+	if _, err := s.repo.GetDirect(t.Context(), id, s.marek); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Errorf("GetDirect by a stranger: error = %v, want %v", err, gorm.ErrRecordNotFound)
+	}
+	classChat, err := s.repo.ClassConversation(t.Context(), s.class3B)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.repo.GetDirect(t.Context(), classChat.ID, s.piotr); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Errorf("GetDirect of a class chat: error = %v, want %v", err, gorm.ErrRecordNotFound)
+	}
+
+	if found, err := s.repo.FindDirect(t.Context(), s.anna, s.piotr); err != nil || found.ID != id {
+		t.Errorf("FindDirect = %+v, %v, want conversation %d", found, err, id)
+	}
+	if _, err := s.repo.FindDirect(t.Context(), s.piotr, s.marek); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Errorf("FindDirect without a conversation: error = %v, want %v", err, gorm.ErrRecordNotFound)
+	}
+}
+
+func TestTotalUnread(t *testing.T) {
+	s := newSchool(t)
+	classChat, err := s.repo.ClassConversation(t.Context(), s.class3B)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherClassChat, err := s.repo.ClassConversation(t.Context(), s.class4A)
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct, other := s.direct(t, s.piotr, s.anna), s.direct(t, s.marek, s.anna)
+
+	s.say(t, classChat.ID, s.anna, "to the class")
+	s.say(t, classChat.ID, s.piotr, "my own message")
+	s.say(t, otherClassChat.ID, s.ewa, "another class")
+	s.say(t, direct, s.anna, "just you")
+	s.say(t, other, s.marek, "not for Piotr")
+
+	total := func(user int64) int64 {
+		t.Helper()
+		n, err := s.repo.TotalUnread(t.Context(), user)
+		if err != nil {
+			t.Fatalf("TotalUnread: %v", err)
+		}
+		return n
+	}
+	if got := total(s.piotr); got != 2 {
+		t.Errorf("Piotr unread = %d, want 2 (class message and direct message)", got)
+	}
+	if got := total(s.marek); got != 2 {
+		t.Errorf("Marek unread = %d, want 2 (Anna and Piotr in the class chat)", got)
+	}
+	if got := total(s.zofia); got != 1 {
+		t.Errorf("Zofia unread = %d, want 1 (class 4A chat)", got)
+	}
+	if got := total(s.adam); got != 0 {
+		t.Errorf("Admin unread = %d, want 0", got)
+	}
+
+	if err := s.repo.MarkRead(t.Context(), direct, s.piotr); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.repo.MarkRead(t.Context(), classChat.ID, s.piotr); err != nil {
+		t.Fatal(err)
+	}
+	if got := total(s.piotr); got != 0 {
+		t.Errorf("Piotr unread after reading = %d, want 0", got)
+	}
 }

@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"time"
 
 	"school-money-posix/backend/internal/model"
 
@@ -13,6 +14,10 @@ type ChatRepository interface {
 	Candidates(ctx context.Context, userID int64, query string) ([]Candidate, error)
 	CanStartDirect(ctx context.Context, userID, otherID int64) (bool, error)
 	DescribeUsers(ctx context.Context, userIDs []int64) (map[int64]Context, error)
+	ListDirect(ctx context.Context, userID int64, query string) ([]DirectConversation, error)
+	FindDirect(ctx context.Context, userID, otherID int64) (*model.Conversation, error)
+	GetDirect(ctx context.Context, id, userID int64) (*DirectConversation, error)
+	TotalUnread(ctx context.Context, userID int64) (int64, error)
 	ClassConversation(ctx context.Context, classID int64) (*model.Conversation, error)
 	DirectConversation(ctx context.Context, userID, otherID int64) (*model.Conversation, error)
 	GetConversation(ctx context.Context, id int64) (*model.Conversation, error)
@@ -57,6 +62,15 @@ type Context struct {
 type Candidate struct {
 	User    model.User
 	Context Context
+}
+
+// DirectConversation is a private conversation as one of its two participants sees it.
+type DirectConversation struct {
+	ID        int64
+	Other     model.User
+	Last      *model.Message
+	Unread    int64
+	CreatedAt time.Time
 }
 
 type chatRepository struct {
