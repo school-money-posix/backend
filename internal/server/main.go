@@ -12,11 +12,13 @@ import (
 	"school-money-posix/backend/internal/database"
 	"school-money-posix/backend/internal/database/child"
 	"school-money-posix/backend/internal/database/class"
+	"school-money-posix/backend/internal/database/fundraiser"
 	"school-money-posix/backend/internal/database/user"
 	"school-money-posix/backend/internal/database/wallet"
 	"school-money-posix/backend/internal/server/handlers/auth"
 	"school-money-posix/backend/internal/server/handlers/children"
 	"school-money-posix/backend/internal/server/handlers/classes"
+	"school-money-posix/backend/internal/server/handlers/fundraisers"
 	"school-money-posix/backend/internal/server/handlers/users"
 	walletHandlers "school-money-posix/backend/internal/server/handlers/wallet"
 	"school-money-posix/backend/internal/server/middleware"
@@ -63,6 +65,8 @@ func Run(cfg *config.Config) error {
 	classesHandler := classes.NewHandler(classRepo, childRepo, store)
 	walletRepo := wallet.NewWalletRepository(db)
 	walletHandler := walletHandlers.NewHandler(walletRepo)
+	fundraiserRepo := fundraiser.NewFundraiserRepository(db)
+	fundraisersHandler := fundraisers.NewHandler(fundraiserRepo, classRepo, store)
 
 	r := gin.Default()
 
@@ -82,6 +86,7 @@ func Run(cfg *config.Config) error {
 	childrenHandler.RegisterRoutes(protected)
 	classesHandler.RegisterRoutes(protected)
 	walletHandler.RegisterRoutes(protected)
+	fundraisersHandler.RegisterRoutes(protected)
 
 	addr := cfg.Server.Addr()
 	slog.Info("starting server", "addr", addr)

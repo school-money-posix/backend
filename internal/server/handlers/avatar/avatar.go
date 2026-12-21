@@ -52,7 +52,7 @@ func (u Uploads) ConfirmUpload(ctx *gin.Context, stagingKey string, swap SwapFun
 	avatarID := util.NewID()
 	err := u.Store.Copy(ctx.Request.Context(), storage.UploadsBucket, stagingKey, storage.AvatarsBucket, avatarID)
 	if errors.Is(err, storage.ErrNotFound) {
-		handlers.Error(ctx, http.StatusConflict, "avatar file is not uploaded")
+		handlers.Error(ctx, http.StatusConflict, "file is not uploaded")
 		return
 	}
 	if err != nil {
