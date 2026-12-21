@@ -67,6 +67,16 @@ Every user has a wallet, which is a ledger account whose ID is stored in `users.
 
 `GET /wallet/transactions` lists the transactions of the wallet, newest first, with `limit` (1 to 100, default 20), `offset` and an optional `direction` (`in` or `out`) that keeps only incoming or outgoing money. Each item has its `kind` (`deposit`, `withdrawal` or `transfer`), a `direction` (`in` or `out`), a `status` (`pending` or `completed`), the `amount`, the `title`, the `details` (a second line, or `null`) and `createdAt`; `total` is the number of all transactions.
 
+### Fundraisers
+
+A fundraiser belongs to a class and only its treasurer creates and edits it. `POST /fundraisers` takes the `classId`, a `goal` (what the money is for, up to 100 characters), a `description` (up to 1000 characters), a `startDate` and an `endDate` (`YYYY-MM-DD`, the end not before the start) and an `amountPerChild` in grosze. A member of the class who isn't the treasurer gets `403`, anyone else `404`. Every fundraiser gets its own ledger account with an IBAN, opened in the same transaction.
+
+There is no financial target to set: every child owes `amountPerChild`, so `targetAmount` is `amountPerChild` times the approved children of the class (`childrenCount`) and changes when children join or leave. `collectedAmount` is the sum of all payments and `balance` is what is in the account now.
+
+`PUT /fundraisers/{id}` takes the same fields without `classId`. `amountPerChild` can't change once someone has paid (`409`), the other fields always can. The logo has the same upload flow as avatars under `/fundraisers/{id}/logo` and is returned as `logoUrl`.
+
+`GET /fundraisers` lists the fundraisers of the user's classes, newest first, and `GET /fundraisers/{id}` returns one of them with `children`: every approved child of the class with its `paidAmount` and `status`, which is `unpaid`, `partial` or `paid`. The treasurer and the parents of approved children see a fundraiser; for anyone else it is `404`.
+
 ### Tests
 
 ```sh
