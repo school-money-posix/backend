@@ -10,6 +10,9 @@ import (
 
 type ChatRepository interface {
 	ClassChat(ctx context.Context, classID, userID int64) (*ClassChat, error)
+	Candidates(ctx context.Context, userID int64, query string) ([]Candidate, error)
+	CanStartDirect(ctx context.Context, userID, otherID int64) (bool, error)
+	DescribeUsers(ctx context.Context, userIDs []int64) (map[int64]Context, error)
 	ClassConversation(ctx context.Context, classID int64) (*model.Conversation, error)
 	DirectConversation(ctx context.Context, userID, otherID int64) (*model.Conversation, error)
 	GetConversation(ctx context.Context, id int64) (*model.Conversation, error)
@@ -32,6 +35,28 @@ type MessagePage struct {
 type ClassChat struct {
 	Class       model.Class
 	ParentCount int64
+}
+
+type Role string
+
+const (
+	RoleAdmin     Role = "admin"
+	RoleTreasurer Role = "treasurer"
+	RoleParent    Role = "parent"
+)
+
+// Context says who a person is to the user looking at them: an admin, the treasurer of a class or a parent in it.
+type Context struct {
+	Role      Role
+	ClassID   *int64
+	ClassName string
+	School    string
+	ChildName string
+}
+
+type Candidate struct {
+	User    model.User
+	Context Context
 }
 
 type chatRepository struct {
