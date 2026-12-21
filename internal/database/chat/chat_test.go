@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -272,4 +273,36 @@ func newChild(t *testing.T, db *gorm.DB, parentID int64, name string) int64 {
 		t.Fatalf("create child: %v", err)
 	}
 	return c.ID
+}
+
+func TestConversationIsCreatedOnceUnderConcurrency(t *testing.T) {
+	db := dbtest.DB(t)
+	repo := chat.NewChatRepository(db)
+	anna, piotr := newUser(t, db, "anna@example.com"), newUser(t, db, "piotr@example.com")
+	classID := newClass(t, db, anna, "3B")
+
+	const callers = 10
+	direct, group := make([]int64, callers), make([]int64, callers)
+	var wg sync.WaitGroup
+	for i := range callers {
+		wg.Go(func() {
+			d, err := repo.DirectConversation(t.Context(), piotr, anna)
+			if err != nil {
+				t.Errorf("DirectConversation: %v", err)
+				return
+			}
+			c, err := repo.ClassConversation(t.Context(), classID)
+			if err != nil {
+				t.Errorf("ClassConversation: %v", err)
+				return
+			}
+			direct[i], group[i] = d.ID, c.ID
+		})
+	}
+	wg.Wait()
+	for i := range callers {
+		if direct[i] != direct[0] || group[i] != group[0] {
+			t.Fatalf("callers got different conversations: direct %v, class %v", direct, group)
+		}
+	}
 }

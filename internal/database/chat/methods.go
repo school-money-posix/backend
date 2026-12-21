@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"slices"
 	"time"
 
@@ -28,11 +29,20 @@ func (r *chatRepository) DirectConversation(ctx context.Context, userID, otherID
 }
 
 func (r *chatRepository) getOrCreate(ctx context.Context, c model.Conversation, query string, args ...any) (*model.Conversation, error) {
+	found, err := gorm.G[model.Conversation](r.db).Where(query, args...).First(ctx)
+	if err == nil {
+		return &found, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+
+	// Two requests can get here together: the loser of the insert does nothing and reads the winner's row.
 	c.CreatedAt = time.Now()
 	if err := gorm.G[model.Conversation](r.db, clause.OnConflict{DoNothing: true}).Create(ctx, &c); err != nil {
 		return nil, err
 	}
-	found, err := gorm.G[model.Conversation](r.db).Where(query, args...).First(ctx)
+	found, err = gorm.G[model.Conversation](r.db).Where(query, args...).First(ctx)
 	if err != nil {
 		return nil, err
 	}
