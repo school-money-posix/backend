@@ -27,6 +27,8 @@ var registered = time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)
 
 type fakeAdmin struct {
 	list     *adminrepo.UserList
+	details  *adminrepo.UserDetails
+	gotID    int64
 	err      error
 	params   adminrepo.ListUsersParams
 	blocked  []int64
@@ -38,6 +40,11 @@ type fakeAdmin struct {
 func (f *fakeAdmin) ListUsers(_ context.Context, params adminrepo.ListUsersParams) (*adminrepo.UserList, error) {
 	f.params = params
 	return f.list, f.err
+}
+
+func (f *fakeAdmin) GetUser(_ context.Context, id int64) (*adminrepo.UserDetails, error) {
+	f.gotID = id
+	return f.details, f.err
 }
 
 func (f *fakeAdmin) BlockUser(_ context.Context, userID, adminID int64, reason string) (*model.UserBlock, error) {
@@ -83,10 +90,11 @@ func TestOnlyAdminsUseTheAdminEndpoints(t *testing.T) {
 		method, path, body string
 	}{
 		{http.MethodGet, "/admin/users", ""},
+		{http.MethodGet, "/admin/users/2", ""},
 		{http.MethodPost, "/admin/users/2/block", `{"reason":"Spam"}`},
 		{http.MethodPost, "/admin/users/2/unblock", `{"reason":"Fine"}`},
 	} {
-		store := &fakeAdmin{list: &adminrepo.UserList{}}
+		store := &fakeAdmin{list: &adminrepo.UserList{}, details: &adminrepo.UserDetails{}}
 		if rec := serve(t, store, model.RoleUser, tt.method, tt.path, tt.body); rec.Code != http.StatusForbidden {
 			t.Errorf("%s %s as user: status = %d, want 403", tt.method, tt.path, rec.Code)
 		}
@@ -216,3 +224,90 @@ func TestBlockErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestGetUserResponse(t *testing.T) {
+	avatarID, childAvatar := "avatar-1", "child-1"
+	reason := "Invoices added"
+	unblocked := registered.Add(48 * time.Hour)
+	store := &fakeAdmin{details: &adminrepo.UserDetails{
+		User:        model.User{ID: 2, FirstName: "Anna", LastName: "Kowalska", Email: "anna@example.com", AvatarID: &avatarID, CreatedAt: registered},
+		IsTreasurer: true,
+		Classes:     []adminrepo.UserClass{{ID: 5, Name: "1A", School: "SP 12", IsTreasurer: false}, {ID: 6, Name: "3B", School: "SP 12", IsTreasurer: true}},
+		Children: []model.Child{
+			{ID: 10, FirstName: "Zosia", LastName: "Kowalska", AvatarID: &childAvatar, Membership: &model.ClassMembership{ClassID: 5, Class: model.Class{Name: "1A"}, JoinedAt: &registered}},
+			{ID: 11, FirstName: "Olek", LastName: "Kowalski", Membership: &model.ClassMembership{ClassID: 6, Class: model.Class{Name: "3B"}}},
+			{ID: 12, FirstName: "Jan", LastName: "Kowalski"},
+		},
+		Blocks: []model.UserBlock{
+			{ID: 2, Reason: "Again", BlockedAt: registered.Add(72 * time.Hour), BlockedByID: 9, BlockedBy: model.User{FirstName: "Second", LastName: "Admin"}},
+			{ID: 1, Reason: "Missing invoices", BlockedAt: registered.Add(24 * time.Hour), BlockedByID: 1, BlockedBy: model.User{FirstName: "Ada", LastName: "Admin"},
+				UnblockReason: &reason, UnblockedAt: &unblocked, UnblockedByID: ptr(int64(9)), UnblockedBy: &model.User{ID: 9, FirstName: "Second", LastName: "Admin"}},
+		},
+	}}
+
+	rec := serve(t, store, model.RoleAdmin, http.MethodGet, "/admin/users/2", "")
+
+	want := `{"id":2,"firstName":"Anna","lastName":"Kowalska","email":"anna@example.com","avatarUrl":"https://storage.test/avatars/avatar-1","role":"treasurer",` +
+		`"registeredAt":"2026-09-01T10:00:00Z","status":"blocked","block":{"blockedAt":"2026-09-04T10:00:00Z","reason":"Again"},` +
+		`"classes":[{"id":5,"name":"1A","school":"SP 12","isTreasurer":false},{"id":6,"name":"3B","school":"SP 12","isTreasurer":true}],` +
+		`"children":[` +
+		`{"id":10,"firstName":"Zosia","lastName":"Kowalska","avatarUrl":"https://storage.test/avatars/child-1","class":{"id":5,"name":"1A","status":"active"}},` +
+		`{"id":11,"firstName":"Olek","lastName":"Kowalski","avatarUrl":null,"class":{"id":6,"name":"3B","status":"pending"}},` +
+		`{"id":12,"firstName":"Jan","lastName":"Kowalski","avatarUrl":null,"class":null}],` +
+		`"blocks":[` +
+		`{"id":2,"reason":"Again","blockedAt":"2026-09-04T10:00:00Z","blockedBy":{"id":9,"firstName":"Second","lastName":"Admin"},"unblockReason":null,"unblockedAt":null,"unblockedBy":null},` +
+		`{"id":1,"reason":"Missing invoices","blockedAt":"2026-09-02T10:00:00Z","blockedBy":{"id":1,"firstName":"Ada","lastName":"Admin"},"unblockReason":"Invoices added","unblockedAt":"2026-09-03T10:00:00Z","unblockedBy":{"id":9,"firstName":"Second","lastName":"Admin"}}]}`
+	if rec.Code != http.StatusOK || rec.Body.String() != want {
+		t.Fatalf("status = %d body =\n%s\nwant\n%s", rec.Code, rec.Body.String(), want)
+	}
+	if store.gotID != 2 {
+		t.Fatalf("GetUser id = %d, want 2", store.gotID)
+	}
+}
+
+func TestGetUserWithoutBlocksIsActive(t *testing.T) {
+	store := &fakeAdmin{details: &adminrepo.UserDetails{User: model.User{ID: 3, FirstName: "Marta", LastName: "Nowak", Email: "marta@example.com", CreatedAt: registered}}}
+
+	rec := serve(t, store, model.RoleAdmin, http.MethodGet, "/admin/users/3", "")
+
+	want := `{"id":3,"firstName":"Marta","lastName":"Nowak","email":"marta@example.com","avatarUrl":null,"role":"parent","registeredAt":"2026-09-01T10:00:00Z","status":"active","block":null,"classes":[],"children":[],"blocks":[]}`
+	if rec.Code != http.StatusOK || rec.Body.String() != want {
+		t.Fatalf("status = %d body =\n%s\nwant\n%s", rec.Code, rec.Body.String(), want)
+	}
+}
+
+func TestGetUserOfLiftedBlockIsActive(t *testing.T) {
+	unblocked := registered.Add(time.Hour)
+	store := &fakeAdmin{details: &adminrepo.UserDetails{
+		User:   model.User{ID: 3, CreatedAt: registered},
+		Blocks: []model.UserBlock{{ID: 1, BlockedAt: registered, UnblockedAt: &unblocked, BlockedBy: model.User{}}},
+	}}
+
+	rec := serve(t, store, model.RoleAdmin, http.MethodGet, "/admin/users/3", "")
+
+	var got UserDetailsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Status != StatusActive || got.Block != nil || len(got.Blocks) != 1 {
+		t.Fatalf("status = %q block = %+v blocks = %d (%v), want an active user with the history kept", got.Status, got.Block, len(got.Blocks), err)
+	}
+}
+
+func TestGetUserErrors(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		path     string
+		err      error
+		wantCode int
+	}{
+		{"missing user", "/admin/users/2", gorm.ErrRecordNotFound, http.StatusNotFound},
+		{"bad id", "/admin/users/abc", nil, http.StatusBadRequest},
+		{"zero id", "/admin/users/0", nil, http.StatusBadRequest},
+		{"database error", "/admin/users/2", errors.New("db down"), http.StatusInternalServerError},
+	} {
+		rec := serve(t, &fakeAdmin{err: tt.err}, model.RoleAdmin, http.MethodGet, tt.path, "")
+		if rec.Code != tt.wantCode {
+			t.Errorf("%s: status = %d, want %d (body %q)", tt.name, rec.Code, tt.wantCode, rec.Body.String())
+		}
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
