@@ -380,3 +380,123 @@ func createChild(t *testing.T, db *gorm.DB, parents ...int64) int64 {
 	}
 	return c.ID
 }
+
+func TestGetUserOfNewcomerHasEmptyLists(t *testing.T) {
+	db := dbtest.DB(t)
+	user := createUser(t, db, "Anna", "Kowalska", "anna@example.com")
+
+	got, err := admin.NewAdminRepository(db).GetUser(t.Context(), user)
+	if err != nil {
+		t.Fatalf("GetUser: %v", err)
+	}
+	if got.User.Email != "anna@example.com" || got.IsTreasurer || got.Classes == nil || len(got.Classes) != 0 ||
+		got.Children == nil || len(got.Children) != 0 || got.Blocks == nil || len(got.Blocks) != 0 {
+		t.Fatalf("GetUser = %+v, want the user with empty non-nil lists", got)
+	}
+}
+
+func TestGetUserClassesAndChildren(t *testing.T) {
+	db := dbtest.DB(t)
+	classes := class.NewClassRepository(db)
+	user := createUser(t, db, "Anna", "Kowalska", "anna@example.com")
+	other := createUser(t, db, "Piotr", "Kowalski", "piotr@example.com")
+	own3B := createClass(t, classes, user, "3B", false)
+	other1A := createClass(t, classes, other, "1A", false)
+	waiting2C := createClass(t, classes, other, "2C", true)
+	inOwn := createChild(t, db, user)
+	inOther := createChild(t, db, user, other)
+	waiting := createChild(t, db, user)
+	free := createChild(t, db, user)
+	notTheirs := createChild(t, db, other)
+	join(t, db, classes, inOwn, user, own3B)
+	join(t, db, classes, inOther, user, other1A)
+	join(t, db, classes, waiting, user, waiting2C)
+	join(t, db, classes, notTheirs, other, own3B)
+
+	got, err := admin.NewAdminRepository(db).GetUser(t.Context(), user)
+	if err != nil {
+		t.Fatalf("GetUser: %v", err)
+	}
+
+	wantClasses := []admin.UserClass{{ID: other1A, Name: "1A", School: "SP 12", IsTreasurer: false}, {ID: own3B, Name: "3B", School: "SP 12", IsTreasurer: true}}
+	if !got.IsTreasurer || !slices.Equal(got.Classes, wantClasses) {
+		t.Fatalf("treasurer %v classes %+v, want true %+v", got.IsTreasurer, got.Classes, wantClasses)
+	}
+	type childView struct {
+		id     int64
+		class  string
+		status model.MembershipStatus
+	}
+	var children []childView
+	for _, c := range got.Children {
+		v := childView{id: c.ID}
+		if c.Membership != nil {
+			v.class, v.status = c.Membership.Class.Name, c.Membership.Status()
+		}
+		children = append(children, v)
+	}
+	want := []childView{
+		{inOwn, "3B", model.MembershipStatusActive},
+		{inOther, "1A", model.MembershipStatusActive},
+		{waiting, "2C", model.MembershipStatusPending},
+		{free, "", ""},
+	}
+	slices.SortFunc(children, func(a, b childView) int { return int(a.id - b.id) })
+	if !slices.Equal(children, want) {
+		t.Fatalf("children = %+v, want %+v", children, want)
+	}
+}
+
+func TestGetUserBlockHistoryNewestFirst(t *testing.T) {
+	db := dbtest.DB(t)
+	user := createUser(t, db, "Anna", "Kowalska", "anna@example.com")
+	first := createAdmin(t, db)
+	second := createUserWithRole(t, db, "Second", "Admin", "second@example.com", model.RoleAdmin)
+	repo := admin.NewAdminRepository(db)
+	if _, err := repo.BlockUser(t.Context(), user, first, "Missing invoices"); err != nil {
+		t.Fatalf("BlockUser: %v", err)
+	}
+	if _, err := repo.UnblockUser(t.Context(), user, second, "Invoices added"); err != nil {
+		t.Fatalf("UnblockUser: %v", err)
+	}
+	if _, err := repo.BlockUser(t.Context(), user, second, "Again"); err != nil {
+		t.Fatalf("BlockUser again: %v", err)
+	}
+
+	got, err := repo.GetUser(t.Context(), user)
+	if err != nil {
+		t.Fatalf("GetUser: %v", err)
+	}
+	if len(got.Blocks) != 2 {
+		t.Fatalf("Blocks = %+v, want 2", got.Blocks)
+	}
+	latest, older := got.Blocks[0], got.Blocks[1]
+	if latest.Reason != "Again" || latest.UnblockedAt != nil || latest.UnblockedBy != nil || latest.BlockedBy.FirstName != "Second" {
+		t.Errorf("latest block = %+v, want the active block by Second", latest)
+	}
+	if older.Reason != "Missing invoices" || older.BlockedBy.FirstName != "Admin" || older.UnblockedAt == nil ||
+		older.UnblockReason == nil || *older.UnblockReason != "Invoices added" || older.UnblockedBy == nil || older.UnblockedBy.FirstName != "Second" {
+		t.Errorf("older block = %+v, want the closed block by Admin lifted by Second", older)
+	}
+}
+
+func TestGetUserOfAdminOrMissingUser(t *testing.T) {
+	db := dbtest.DB(t)
+	adminID := createAdmin(t, db)
+	repo := admin.NewAdminRepository(db)
+
+	for name, id := range map[string]int64{"admin": adminID, "missing user": 9999} {
+		if _, err := repo.GetUser(t.Context(), id); !errors.Is(err, gorm.ErrRecordNotFound) {
+			t.Errorf("GetUser of %s error = %v, want %v", name, err, gorm.ErrRecordNotFound)
+		}
+	}
+}
+
+func createUserWithRole(t *testing.T, db *gorm.DB, first, last, email string, role model.Role) int64 {
+	t.Helper()
+	u := model.User{FirstName: first, LastName: last, Email: email, PasswordHash: "hash", Role: role}
+	if err := db.Create(&u).Error; err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	return u.ID
+}
