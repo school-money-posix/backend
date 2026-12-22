@@ -11,6 +11,7 @@ import (
 	"school-money-posix/backend/internal/config"
 	"school-money-posix/backend/internal/database"
 	"school-money-posix/backend/internal/database/admin"
+	"school-money-posix/backend/internal/database/chat"
 	"school-money-posix/backend/internal/database/child"
 	"school-money-posix/backend/internal/database/class"
 	"school-money-posix/backend/internal/database/fundraiser"
@@ -18,6 +19,7 @@ import (
 	"school-money-posix/backend/internal/database/wallet"
 	adminHandlers "school-money-posix/backend/internal/server/handlers/admin"
 	"school-money-posix/backend/internal/server/handlers/auth"
+	chatHandlers "school-money-posix/backend/internal/server/handlers/chat"
 	"school-money-posix/backend/internal/server/handlers/children"
 	"school-money-posix/backend/internal/server/handlers/classes"
 	"school-money-posix/backend/internal/server/handlers/fundraisers"
@@ -68,6 +70,7 @@ func Run(cfg *config.Config) error {
 	classesHandler := classes.NewHandler(classRepo, childRepo, store)
 	walletRepo := wallet.NewWalletRepository(db)
 	walletHandler := walletHandlers.NewHandler(walletRepo)
+	chatHandler := chatHandlers.NewHandler(chat.NewChatRepository(db), store)
 	fundraiserRepo := fundraiser.NewFundraiserRepository(db)
 	fundraisersHandler := fundraisers.NewHandler(fundraiserRepo, classRepo, store)
 	adminHandler := adminHandlers.NewHandler(adminRepo, store)
@@ -90,6 +93,7 @@ func Run(cfg *config.Config) error {
 	childrenHandler.RegisterRoutes(protected)
 	classesHandler.RegisterRoutes(protected)
 	walletHandler.RegisterRoutes(protected)
+	chatHandler.RegisterRoutes(protected)
 	fundraisersHandler.RegisterRoutes(protected)
 	adminHandler.RegisterRoutes(protected)
 
