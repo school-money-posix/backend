@@ -45,9 +45,9 @@ Every class gets a 6-character access code that the treasurer passes to parents 
 
 `GET /classes/{id}/join-requests` lists the pending children. The treasurer accepts one with `POST /classes/{id}/join-requests/{childId}/approve` and rejects one with `DELETE /classes/{id}/join-requests/{childId}`; a rejected child can ask again. Until a child is approved, its parents see the class in `GET /classes`, but `GET /classes/{id}` returns `404`.
 
-`GET /classes/{id}/children` lists the approved children with their birth dates and their parents' e-mails, and everyone in the class can see it. `DELETE /classes/{id}/children/{childId}` takes a child out of the class. The treasurer can remove any child, a parent only their own, which also withdraws a pending request.
+`GET /classes/{id}/children` lists the approved children with their birth dates and their parents' e-mails, and everyone in the class can see it. `DELETE /classes/{id}/children/{childId}` takes a child out of the class. The treasurer can remove any child, a parent only their own, which also withdraws a pending request. Everything paid for a removed child in the fundraisers of the class goes back to the wallets of whoever paid it, in the same transaction, as "Refund for …" transfers that show up in the payments of each fundraiser.
 
-A child that is in a class can't be deleted (`409`) until it is removed from the class. Deleting a pending child deletes its request too.
+A child that is in a class can't be deleted (`409`) until it is removed from the class. A child that has been paid for in a fundraiser can't be deleted at all, so the history of payments stays complete. Deleting a pending child deletes its request too.
 
 ### Ledger
 
@@ -76,6 +76,19 @@ The class chat is for the treasurer and the parents of children that joined the 
 `POST /conversations` takes a `userId` and returns the direct conversation with that person (`200` if it exists, `201` if it was just created, `403` if the user may not write to them). A parent or treasurer can write to the admins and to the treasurer and parents of their classes. An admin can start a conversation only with treasurers, but can answer anyone who wrote to them, and both people in an existing conversation can always write in it. `GET /conversations/candidates?q=` lists the people the user can start a conversation with, matched by name, class name or school, each with their `role` (`admin`, `treasurer` or `parent`) and the `className`, `school` and `childName` that apply. `GET /conversations?q=` lists the user's conversations, newest activity first, with the other person, the last message and `unread`. `GET /conversations/unread-count` is the total for the menu badge, direct conversations and class chats together.
 
 `GET` and `POST /conversations/{id}/messages` and `POST /conversations/{id}/read` work like the class chat ones, and a conversation that is not the user's is `404`. A message is trimmed and must be 1 to 2000 characters. Messages come oldest first: without parameters it is the latest `limit` (1 to 100, default 50), `before=<message id>` loads older ones and `after=<message id>` newer ones, which is how a client polls for new messages.
+### Fundraisers
+
+A fundraiser belongs to a class and only its treasurer creates and edits it. `POST /fundraisers` takes the `classId`, a `goal` (what the money is for, up to 100 characters), a `description` (up to 1000 characters), a `startDate` and an `endDate` (`YYYY-MM-DD`, the end not before the start) and an `amountPerChild` in grosze. A member of the class who isn't the treasurer gets `403`, anyone else `404`. Every fundraiser gets its own ledger account with an IBAN, opened in the same transaction.
+
+There is no financial target to set: every child owes `amountPerChild`, so `targetAmount` is `amountPerChild` times the approved children of the class (`childrenCount`) and changes when children join or leave. `collectedAmount` is the sum of all payments and refunds and `balance` is what is in the account now.
+
+`PUT /fundraisers/{id}` takes the same fields without `classId`, and every one of them can change. Raising `amountPerChild` lets the children who had paid pay the difference. Lowering it below what was already paid for a child sends the excess back to the wallets of everyone who paid for that child, in the same transaction, split in proportion to how much each of them paid and rounded down to whole grosze (the grosze left over go one each to the payers in the order they first paid); the transfers have "Refund for …" and the child's name as details. The logo has the same upload flow as avatars under `/fundraisers/{id}/logo` and is returned as `logoUrl`.
+
+`GET /fundraisers` lists the fundraisers of the user's classes, newest first, and `GET /fundraisers/{id}` returns one of them with `children`: every approved child of the class with its `paidAmount` and `status`, which is `unpaid`, `partial` or `paid`. The treasurer and the parents of approved children see a fundraiser; for anyone else it is `404`.
+
+`POST /fundraisers/{id}/payments` pays for an approved child of the class from the wallet of the current user, who can be any member of the class, so parents can pay for each other's children. It takes the `childId` and an `amount` in grosze. A child can be paid for in parts until `amountPerChild` is reached. The whole `amount` goes from the wallet to the fundraiser's account, and if it is more than the child still owes, the rest goes straight back as change in the same database transaction; so the wallet must hold the whole `amount` (`422` otherwise). In the wallet history both transfers are titled with the goal, with "Payment for …" and "Change for …" and the child's name as details. The response has the counted `amount`, the `change`, the child's `paidAmount` and `status`. Once the child has paid the whole amount, paying for it again is `409`.
+
+`GET /fundraisers/{id}/payments` lists who paid for which child, how much and when, newest first. Refunds are in the list too, with a negative `amount` and the person who got the money back as `paidBy`. Who paid is not stored with the payment but taken from its transfer: the wallet it came from, or for a refund the wallet it went to.
 
 ### Tests
 

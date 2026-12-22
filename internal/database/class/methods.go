@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"school-money-posix/backend/internal/database/fundraiser"
 	"school-money-posix/backend/internal/model"
 
 	"gorm.io/gorm"
@@ -151,8 +152,15 @@ func (r *classRepository) ListChildren(ctx context.Context, classID int64) ([]mo
 }
 
 func (r *classRepository) RemoveChild(ctx context.Context, classID, childID int64) error {
-	rows, err := gorm.G[model.ClassMembership](r.db).Where("class_id = ? AND child_id = ?", classID, childID).Delete(ctx)
-	return oneRow(rows, err)
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		rows, err := gorm.G[model.ClassMembership](tx).
+			Where("class_id = ? AND child_id = ?", classID, childID).
+			Delete(ctx)
+		if err := oneRow(rows, err); err != nil {
+			return err
+		}
+		return fundraiser.RefundRemovedChild(ctx, tx, classID, childID)
+	})
 }
 
 func oneRow(rows int, err error) error {

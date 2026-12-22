@@ -17,5 +17,7 @@ func Migrate(db *gorm.DB) error {
 		&model.Conversation{},
 		&model.Message{},
 		&model.ConversationRead{},
+		&model.Fundraiser{},
+		&model.FundraiserPayment{},
 	)
 }
