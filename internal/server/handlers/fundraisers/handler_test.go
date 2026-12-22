@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,24 +28,25 @@ const (
 	fundraisersPath = "/fundraisers"
 	testStorageURL  = "https://storage.test/"
 	testIBAN        = "PL27999000001234567890123456"
-	annaID          = int64(1)
-	piotrID         = int64(2)
-	marekID         = int64(3)
+	treasurerID     = int64(1)
+	parentID        = int64(2)
+	outsiderID      = int64(3)
 	validBody       = `{"goal":"Theatre trip","description":"Tickets and the bus","startDate":"2027-01-10","endDate":"2027-01-31","amountPerChild":4500}`
-	annaStaged      = "uploads/fundraiser-logos/1"
+	stagedLogo      = "uploads/fundraiser-logos/1"
 	paymentsPath    = fundraisersPath + "/1/payments"
 	validPayment    = `{"childId":11,"amount":5000}`
+	withdrawPath    = fundraisersPath + "/1/children/11/withdraw"
 )
 
 var (
-	annaAvatar = "anna-avatar"
-	anna       = model.User{ID: annaID, FirstName: "Anna", LastName: "Kowalska", AvatarID: &annaAvatar}
-	piotr      = model.User{ID: piotrID, FirstName: "Piotr", LastName: "Nowak"}
-	ola        = model.Child{ID: 11, FirstName: "Ola", LastName: "Nowak"}
-	class3B    = model.Class{ID: 1, Name: "3B", School: "SP 12", TreasurerID: annaID}
-	startDate  = time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC)
-	endDate    = time.Date(2027, 1, 31, 0, 0, 0, 0, time.UTC)
-	paidAt     = time.Date(2027, 1, 12, 9, 0, 0, 0, time.UTC)
+	treasurerAvatar = "treasurer-avatar"
+	treasurer       = model.User{ID: treasurerID, FirstName: "Anna", LastName: "Kowalska", AvatarID: &treasurerAvatar}
+	parent          = model.User{ID: parentID, FirstName: "Piotr", LastName: "Nowak"}
+	child           = model.Child{ID: 11, FirstName: "Ola", LastName: "Nowak"}
+	class3B         = model.Class{ID: 1, Name: "3B", School: "SP 12", TreasurerID: treasurerID}
+	startDate       = time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC)
+	endDate         = time.Date(2027, 1, 31, 0, 0, 0, 0, time.UTC)
+	paidAt          = time.Date(2027, 1, 12, 9, 0, 0, 0, time.UTC)
 )
 
 type fakeFundraisers struct {
@@ -55,6 +57,9 @@ type fakeFundraisers struct {
 	payment     *fundraiser.PayResult
 	paid        []fundraiser.PayParams
 	payments    []fundraiser.Payment
+	withdrawErr error
+	withdrawal  *fundraiser.WithdrawResult
+	withdrawn   []fundraiser.WithdrawParams
 	fundraisers map[int64]*model.Fundraiser
 	nextID      int64
 }
@@ -95,7 +100,7 @@ func (f *fakeFundraisers) ListForUser(_ context.Context, userID int64) ([]model.
 	}
 	var out []model.Fundraiser
 	for id := f.nextID; id >= 1; id-- {
-		if fr, ok := f.fundraisers[id]; ok && userID != marekID {
+		if fr, ok := f.fundraisers[id]; ok && userID != outsiderID {
 			out = append(out, *fr)
 		}
 	}
@@ -107,7 +112,7 @@ func (f *fakeFundraisers) GetForUser(_ context.Context, id, userID int64) (*mode
 		return nil, f.err
 	}
 	fr, ok := f.fundraisers[id]
-	if !ok || userID == marekID {
+	if !ok || userID == outsiderID {
 		return nil, gorm.ErrRecordNotFound
 	}
 	cp := *fr
@@ -154,10 +159,18 @@ func (f *fakeFundraisers) ListPayments(_ context.Context, id int64) ([]fundraise
 	return f.payments, f.err
 }
 
+func (f *fakeFundraisers) Withdraw(_ context.Context, params fundraiser.WithdrawParams) (*fundraiser.WithdrawResult, error) {
+	if f.withdrawErr != nil {
+		return nil, f.withdrawErr
+	}
+	f.withdrawn = append(f.withdrawn, params)
+	return f.withdrawal, nil
+}
+
 type fakeClasses struct{}
 
 func (fakeClasses) GetForUser(_ context.Context, id, userID int64) (*model.Class, error) {
-	if id != class3B.ID || userID == marekID {
+	if id != class3B.ID || userID == outsiderID {
 		return nil, gorm.ErrRecordNotFound
 	}
 	c := class3B
@@ -250,7 +263,7 @@ func theatreTrip(id float64, isTreasurer bool) map[string]any {
 func TestCreateFundraiser(t *testing.T) {
 	fundraisers := newFundraisers()
 	body := `{"classId":1,"goal":"  Theatre trip ","description":"Tickets and the bus","startDate":"2027-01-10","endDate":"2027-01-31","amountPerChild":4500}`
-	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodPost, fundraisersPath, body, annaID), http.StatusCreated)
+	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodPost, fundraisersPath, body, treasurerID), http.StatusCreated)
 
 	assertJSON(t, got, theatreTrip(1, true))
 	stored := fundraisers.fundraisers[1]
@@ -261,7 +274,7 @@ func TestCreateFundraiser(t *testing.T) {
 
 func TestCreateFundraiserOnOneDay(t *testing.T) {
 	body := `{"classId":1,"goal":"Cinema","description":"Popcorn","startDate":"2027-01-10","endDate":"2027-01-10","amountPerChild":1}`
-	decode[map[string]any](t, serve(t, newFundraisers(), http.MethodPost, fundraisersPath, body, annaID), http.StatusCreated)
+	decode[map[string]any](t, serve(t, newFundraisers(), http.MethodPost, fundraisersPath, body, treasurerID), http.StatusCreated)
 }
 
 func TestCreateFundraiserRejected(t *testing.T) {
@@ -271,19 +284,19 @@ func TestCreateFundraiserRejected(t *testing.T) {
 		userID int64
 		status int
 	}{
-		"missing class":        {validBody, annaID, http.StatusBadRequest},
-		"missing goal":         {withClass(`"description":"Tickets","startDate":"2027-01-10","endDate":"2027-01-31","amountPerChild":4500`), annaID, http.StatusBadRequest},
-		"blank goal":           {withClass(`"goal":"  ","description":"Tickets","startDate":"2027-01-10","endDate":"2027-01-31","amountPerChild":4500`), annaID, http.StatusBadRequest},
-		"blank description":    {withClass(`"goal":"Trip","description":" ","startDate":"2027-01-10","endDate":"2027-01-31","amountPerChild":4500`), annaID, http.StatusBadRequest},
-		"too long goal":        {withClass(`"goal":"` + strings.Repeat("a", 101) + `","description":"Tickets","startDate":"2027-01-10","endDate":"2027-01-31","amountPerChild":4500`), annaID, http.StatusBadRequest},
-		"invalid start date":   {withClass(`"goal":"Trip","description":"Tickets","startDate":"10.01.2027","endDate":"2027-01-31","amountPerChild":4500`), annaID, http.StatusBadRequest},
-		"invalid end date":     {withClass(`"goal":"Trip","description":"Tickets","startDate":"2027-01-10","endDate":"2027-02-30","amountPerChild":4500`), annaID, http.StatusBadRequest},
-		"end before start":     {withClass(`"goal":"Trip","description":"Tickets","startDate":"2027-01-31","endDate":"2027-01-10","amountPerChild":4500`), annaID, http.StatusBadRequest},
-		"zero amount":          {withClass(`"goal":"Trip","description":"Tickets","startDate":"2027-01-10","endDate":"2027-01-31","amountPerChild":0`), annaID, http.StatusBadRequest},
-		"negative amount":      {withClass(`"goal":"Trip","description":"Tickets","startDate":"2027-01-10","endDate":"2027-01-31","amountPerChild":-100`), annaID, http.StatusBadRequest},
-		"parent of the class":  {withClass(validBody[1 : len(validBody)-1]), piotrID, http.StatusForbidden},
-		"not a member":         {withClass(validBody[1 : len(validBody)-1]), marekID, http.StatusNotFound},
-		"missing class record": {`{"classId":99,` + validBody[1:], annaID, http.StatusNotFound},
+		"missing class":        {validBody, treasurerID, http.StatusBadRequest},
+		"missing goal":         {withClass(`"description":"Tickets","startDate":"2027-01-10","endDate":"2027-01-31","amountPerChild":4500`), treasurerID, http.StatusBadRequest},
+		"blank goal":           {withClass(`"goal":"  ","description":"Tickets","startDate":"2027-01-10","endDate":"2027-01-31","amountPerChild":4500`), treasurerID, http.StatusBadRequest},
+		"blank description":    {withClass(`"goal":"Trip","description":" ","startDate":"2027-01-10","endDate":"2027-01-31","amountPerChild":4500`), treasurerID, http.StatusBadRequest},
+		"too long goal":        {withClass(`"goal":"` + strings.Repeat("a", 101) + `","description":"Tickets","startDate":"2027-01-10","endDate":"2027-01-31","amountPerChild":4500`), treasurerID, http.StatusBadRequest},
+		"invalid start date":   {withClass(`"goal":"Trip","description":"Tickets","startDate":"10.01.2027","endDate":"2027-01-31","amountPerChild":4500`), treasurerID, http.StatusBadRequest},
+		"invalid end date":     {withClass(`"goal":"Trip","description":"Tickets","startDate":"2027-01-10","endDate":"2027-02-30","amountPerChild":4500`), treasurerID, http.StatusBadRequest},
+		"end before start":     {withClass(`"goal":"Trip","description":"Tickets","startDate":"2027-01-31","endDate":"2027-01-10","amountPerChild":4500`), treasurerID, http.StatusBadRequest},
+		"zero amount":          {withClass(`"goal":"Trip","description":"Tickets","startDate":"2027-01-10","endDate":"2027-01-31","amountPerChild":0`), treasurerID, http.StatusBadRequest},
+		"negative amount":      {withClass(`"goal":"Trip","description":"Tickets","startDate":"2027-01-10","endDate":"2027-01-31","amountPerChild":-100`), treasurerID, http.StatusBadRequest},
+		"parent of the class":  {withClass(validBody[1 : len(validBody)-1]), parentID, http.StatusForbidden},
+		"not a member":         {withClass(validBody[1 : len(validBody)-1]), outsiderID, http.StatusNotFound},
+		"missing class record": {`{"classId":99,` + validBody[1:], treasurerID, http.StatusNotFound},
 		"unauthorized":         {withClass(validBody[1 : len(validBody)-1]), 0, http.StatusUnauthorized},
 	}
 
@@ -304,10 +317,10 @@ func TestListFundraisers(t *testing.T) {
 	fundraisers.add()
 	fundraisers.add()
 
-	got := decode[[]map[string]any](t, serve(t, fundraisers, http.MethodGet, fundraisersPath, "", piotrID), http.StatusOK)
+	got := decode[[]map[string]any](t, serve(t, fundraisers, http.MethodGet, fundraisersPath, "", parentID), http.StatusOK)
 	assertJSON(t, got, []map[string]any{theatreTrip(2, false), theatreTrip(1, false)})
 
-	got = decode[[]map[string]any](t, serve(t, fundraisers, http.MethodGet, fundraisersPath, "", marekID), http.StatusOK)
+	got = decode[[]map[string]any](t, serve(t, fundraisers, http.MethodGet, fundraisersPath, "", outsiderID), http.StatusOK)
 	if len(got) != 0 {
 		t.Fatalf("fundraisers of a stranger = %v, want an empty list", got)
 	}
@@ -315,16 +328,16 @@ func TestListFundraisers(t *testing.T) {
 
 func TestGetFundraiserWithPaymentsOfChildren(t *testing.T) {
 	fundraisers := newFundraisers()
-	logo, zuzaAvatar := "logo", "zuza-avatar"
+	logo, childAvatar := "logo", "child-avatar"
 	fr := fundraisers.add()
 	fr.LogoID, fr.ChildrenCount, fr.CollectedAmount, fr.Account.Balance = &logo, 3, 8000, 6000
 	fundraisers.children = []fundraiser.Child{
 		{Child: model.Child{ID: 11, FirstName: "Ola", LastName: "Kowalska"}, PaidAmount: 3500},
 		{Child: model.Child{ID: 12, FirstName: "Jan", LastName: "Nowak"}, PaidAmount: 0},
-		{Child: model.Child{ID: 13, FirstName: "Zuza", LastName: "Wójcik", AvatarID: &zuzaAvatar}, PaidAmount: 4500},
+		{Child: model.Child{ID: 13, FirstName: "Zuza", LastName: "Wójcik", AvatarID: &childAvatar}, PaidAmount: 4500},
 	}
 
-	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodGet, fundraisersPath+"/1", "", piotrID), http.StatusOK)
+	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodGet, fundraisersPath+"/1", "", parentID), http.StatusOK)
 
 	want := theatreTrip(1, false)
 	want["logoUrl"] = testStorageURL + "avatars/logo"
@@ -332,7 +345,7 @@ func TestGetFundraiserWithPaymentsOfChildren(t *testing.T) {
 	want["children"] = []any{
 		map[string]any{"id": 11.0, "firstName": "Ola", "lastName": "Kowalska", "avatarUrl": nil, "paidAmount": 3500.0, "status": "partial"},
 		map[string]any{"id": 12.0, "firstName": "Jan", "lastName": "Nowak", "avatarUrl": nil, "paidAmount": 0.0, "status": "unpaid"},
-		map[string]any{"id": 13.0, "firstName": "Zuza", "lastName": "Wójcik", "avatarUrl": testStorageURL + "avatars/" + zuzaAvatar, "paidAmount": 4500.0, "status": "paid"},
+		map[string]any{"id": 13.0, "firstName": "Zuza", "lastName": "Wójcik", "avatarUrl": testStorageURL + "avatars/" + childAvatar, "paidAmount": 4500.0, "status": "paid"},
 	}
 	assertJSON(t, got, want)
 }
@@ -341,7 +354,7 @@ func TestGetFundraiserWithoutChildren(t *testing.T) {
 	fundraisers := newFundraisers()
 	fundraisers.add()
 
-	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodGet, fundraisersPath+"/1", "", annaID), http.StatusOK)
+	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodGet, fundraisersPath+"/1", "", treasurerID), http.StatusOK)
 	if children, ok := got["children"].([]any); !ok || len(children) != 0 || got["isTreasurer"] != true {
 		t.Fatalf("fundraiser = %v, want an empty children list for the treasurer", got)
 	}
@@ -353,9 +366,9 @@ func TestGetFundraiserNotFound(t *testing.T) {
 		userID int64
 		status int
 	}{
-		"not a member":       {fundraisersPath + "/1", marekID, http.StatusNotFound},
-		"missing fundraiser": {fundraisersPath + "/99", annaID, http.StatusNotFound},
-		"invalid id":         {fundraisersPath + "/abc", annaID, http.StatusNotFound},
+		"not a member":       {fundraisersPath + "/1", outsiderID, http.StatusNotFound},
+		"missing fundraiser": {fundraisersPath + "/99", treasurerID, http.StatusNotFound},
+		"invalid id":         {fundraisersPath + "/abc", treasurerID, http.StatusNotFound},
 		"unauthorized":       {fundraisersPath + "/1", 0, http.StatusUnauthorized},
 	}
 
@@ -373,7 +386,7 @@ func TestUpdateFundraiser(t *testing.T) {
 	fundraisers.add()
 	body := `{"goal":"Cinema","description":"Popcorn included","startDate":"2027-02-01","endDate":"2027-02-14","amountPerChild":3000}`
 
-	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodPut, fundraisersPath+"/1", body, annaID), http.StatusOK)
+	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodPut, fundraisersPath+"/1", body, treasurerID), http.StatusOK)
 
 	want := theatreTrip(1, true)
 	want["goal"], want["description"], want["startDate"], want["endDate"], want["amountPerChild"] = "Cinema", "Popcorn included", "2027-02-01", "2027-02-14", 3000.0
@@ -388,12 +401,12 @@ func TestUpdateFundraiserRejected(t *testing.T) {
 		updateErr error
 		status    int
 	}{
-		"invalid body":        {fundraisersPath + "/1", `{"goal":"Cinema"}`, annaID, nil, http.StatusBadRequest},
-		"end before start":    {fundraisersPath + "/1", strings.Replace(validBody, "2027-01-31", "2027-01-01", 1), annaID, nil, http.StatusBadRequest},
-		"deleted meanwhile":   {fundraisersPath + "/1", validBody, annaID, gorm.ErrRecordNotFound, http.StatusNotFound},
-		"parent of the class": {fundraisersPath + "/1", validBody, piotrID, nil, http.StatusForbidden},
-		"not a member":        {fundraisersPath + "/1", validBody, marekID, nil, http.StatusNotFound},
-		"missing fundraiser":  {fundraisersPath + "/99", validBody, annaID, nil, http.StatusNotFound},
+		"invalid body":        {fundraisersPath + "/1", `{"goal":"Cinema"}`, treasurerID, nil, http.StatusBadRequest},
+		"end before start":    {fundraisersPath + "/1", strings.Replace(validBody, "2027-01-31", "2027-01-01", 1), treasurerID, nil, http.StatusBadRequest},
+		"deleted meanwhile":   {fundraisersPath + "/1", validBody, treasurerID, gorm.ErrRecordNotFound, http.StatusNotFound},
+		"parent of the class": {fundraisersPath + "/1", validBody, parentID, nil, http.StatusForbidden},
+		"not a member":        {fundraisersPath + "/1", validBody, outsiderID, nil, http.StatusNotFound},
+		"missing fundraiser":  {fundraisersPath + "/99", validBody, treasurerID, nil, http.StatusNotFound},
 		"unauthorized":        {fundraisersPath + "/1", validBody, 0, nil, http.StatusUnauthorized},
 	}
 
@@ -424,6 +437,7 @@ func TestFundraisersInternalError(t *testing.T) {
 		"update":        {http.MethodPut, fundraisersPath + "/1", validBody},
 		"pay":           {http.MethodPost, paymentsPath, validPayment},
 		"list payments": {http.MethodGet, paymentsPath, ""},
+		"withdraw":      {http.MethodPost, withdrawPath, ""},
 	}
 
 	for name, tt := range tests {
@@ -431,7 +445,7 @@ func TestFundraisersInternalError(t *testing.T) {
 			fundraisers := newFundraisers()
 			fundraisers.add()
 			fundraisers.err = errors.New("database is down")
-			got := decode[map[string]any](t, serve(t, fundraisers, tt.method, tt.path, tt.body, annaID), http.StatusInternalServerError)
+			got := decode[map[string]any](t, serve(t, fundraisers, tt.method, tt.path, tt.body, treasurerID), http.StatusInternalServerError)
 
 			if got["error"] != "internal server error" {
 				t.Fatalf("error = %v, want %q", got["error"], "internal server error")
@@ -443,20 +457,20 @@ func TestFundraisersInternalError(t *testing.T) {
 func TestRequestFundraiserLogoUpload(t *testing.T) {
 	store := &fakeStore{}
 	body := `{"contentType":"image/png","size":2048}`
-	got := decode[map[string]any](t, serveWith(t, logoFixture(), store, http.MethodPost, fundraisersPath+"/1/logo/upload-url", body, annaID), http.StatusOK)
+	got := decode[map[string]any](t, serveWith(t, logoFixture(), store, http.MethodPost, fundraisersPath+"/1/logo/upload-url", body, treasurerID), http.StatusOK)
 
-	if store.presigned != annaStaged {
-		t.Fatalf("presigned %q, want %q", store.presigned, annaStaged)
+	if store.presigned != stagedLogo {
+		t.Fatalf("presigned %q, want %q", store.presigned, stagedLogo)
 	}
-	if want := testStorageURL + "upload/" + annaStaged; got["uploadUrl"] != want {
+	if want := testStorageURL + "upload/" + stagedLogo; got["uploadUrl"] != want {
 		t.Fatalf("uploadUrl = %v, want %q", got["uploadUrl"], want)
 	}
 }
 
 func TestConfirmFundraiserLogoUpload(t *testing.T) {
 	fundraisers := logoFixture()
-	store := &fakeStore{objects: map[string]bool{annaStaged: true, "avatars/old": true}}
-	rec := serveWith(t, fundraisers, store, http.MethodPost, fundraisersPath+"/1/logo/uploaded", "", annaID)
+	store := &fakeStore{objects: map[string]bool{stagedLogo: true, "avatars/old": true}}
+	rec := serveWith(t, fundraisers, store, http.MethodPost, fundraisersPath+"/1/logo/uploaded", "", treasurerID)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("status = %d, want 204 (body %q)", rec.Code, rec.Body.String())
 	}
@@ -468,7 +482,7 @@ func TestConfirmFundraiserLogoUpload(t *testing.T) {
 	if want := map[string]bool{"avatars/" + *newID: true}; !maps.Equal(store.objects, want) {
 		t.Fatalf("objects = %v, want %v", store.objects, want)
 	}
-	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodGet, fundraisersPath+"/1", "", piotrID), http.StatusOK)
+	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodGet, fundraisersPath+"/1", "", parentID), http.StatusOK)
 	if want := testStorageURL + "avatars/" + *newID; got["logoUrl"] != want {
 		t.Fatalf("logoUrl = %v, want %q", got["logoUrl"], want)
 	}
@@ -477,7 +491,7 @@ func TestConfirmFundraiserLogoUpload(t *testing.T) {
 func TestDeleteFundraiserLogo(t *testing.T) {
 	fundraisers := logoFixture()
 	store := &fakeStore{objects: map[string]bool{"avatars/old": true}}
-	rec := serveWith(t, fundraisers, store, http.MethodDelete, fundraisersPath+"/1/logo", "", annaID)
+	rec := serveWith(t, fundraisers, store, http.MethodDelete, fundraisersPath+"/1/logo", "", treasurerID)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("status = %d, want 204 (body %q)", rec.Code, rec.Body.String())
 	}
@@ -497,9 +511,9 @@ func TestFundraiserLogoRejected(t *testing.T) {
 		userID int64
 		status int
 	}{
-		"parent of the class": {"1", piotrID, http.StatusForbidden},
-		"not a member":        {"1", marekID, http.StatusNotFound},
-		"missing fundraiser":  {"99", annaID, http.StatusNotFound},
+		"parent of the class": {"1", parentID, http.StatusForbidden},
+		"not a member":        {"1", outsiderID, http.StatusNotFound},
+		"missing fundraiser":  {"99", treasurerID, http.StatusNotFound},
 		"unauthorized":        {"1", 0, http.StatusUnauthorized},
 	}
 
@@ -507,7 +521,7 @@ func TestFundraiserLogoRejected(t *testing.T) {
 		for _, path := range logoPaths {
 			t.Run(name+" "+path, func(t *testing.T) {
 				fundraisers := logoFixture()
-				store := &fakeStore{objects: map[string]bool{annaStaged: true, "avatars/old": true}}
+				store := &fakeStore{objects: map[string]bool{stagedLogo: true, "avatars/old": true}}
 				want := maps.Clone(store.objects)
 				method := http.MethodPost
 				if path == "/logo" {
@@ -529,7 +543,7 @@ func TestFundraiserLogoRejected(t *testing.T) {
 func TestConfirmFundraiserLogoWithoutUpload(t *testing.T) {
 	fundraisers := logoFixture()
 	store := &fakeStore{objects: map[string]bool{"avatars/old": true}}
-	got := decode[map[string]any](t, serveWith(t, fundraisers, store, http.MethodPost, fundraisersPath+"/1/logo/uploaded", "", annaID), http.StatusConflict)
+	got := decode[map[string]any](t, serveWith(t, fundraisers, store, http.MethodPost, fundraisersPath+"/1/logo/uploaded", "", treasurerID), http.StatusConflict)
 
 	if got["error"] != "file is not uploaded" {
 		t.Fatalf("error = %v, want %q", got["error"], "file is not uploaded")
@@ -551,14 +565,14 @@ func TestPayForChild(t *testing.T) {
 	fr := fundraisers.add()
 	fundraisers.payment = &fundraiser.PayResult{
 		Payment: fundraiser.Payment{
-			FundraiserPayment: model.FundraiserPayment{ID: 31, Fundraiser: *fr, Child: ola, Amount: 3500, CreatedAt: paidAt},
-			PaidBy:            piotr,
+			FundraiserPayment: model.FundraiserPayment{ID: 31, Fundraiser: *fr, Child: child, Amount: 3500, CreatedAt: paidAt},
+			PaidBy:            parent,
 		},
 		Change:     1500,
 		PaidAmount: 4500,
 	}
 
-	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodPost, paymentsPath, validPayment, piotrID), http.StatusCreated)
+	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodPost, paymentsPath, validPayment, parentID), http.StatusCreated)
 
 	want := map[string]any{
 		"id":         31.0,
@@ -575,8 +589,8 @@ func TestPayForChild(t *testing.T) {
 		t.Fatalf("payments made = %d, want 1", len(fundraisers.paid))
 	}
 	params := fundraisers.paid[0]
-	if params.FundraiserID != 1 || params.ChildID != ola.ID || params.PaidByID != piotrID || params.Amount != 5000 {
-		t.Fatalf("Pay params = %+v, want 5000 for Child %d by User %d", params, ola.ID, piotrID)
+	if params.FundraiserID != 1 || params.ChildID != child.ID || params.PaidByID != parentID || params.Amount != 5000 {
+		t.Fatalf("Pay params = %+v, want 5000 for Child %d by User %d", params, child.ID, parentID)
 	}
 }
 
@@ -585,13 +599,13 @@ func TestPayPartOfTheAmount(t *testing.T) {
 	fr := fundraisers.add()
 	fundraisers.payment = &fundraiser.PayResult{
 		Payment: fundraiser.Payment{
-			FundraiserPayment: model.FundraiserPayment{ID: 31, Fundraiser: *fr, Child: ola, Amount: 1000, CreatedAt: paidAt},
-			PaidBy:            anna,
+			FundraiserPayment: model.FundraiserPayment{ID: 31, Fundraiser: *fr, Child: child, Amount: 1000, CreatedAt: paidAt},
+			PaidBy:            treasurer,
 		},
 		PaidAmount: 1000,
 	}
 
-	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodPost, paymentsPath, `{"childId":11,"amount":1000}`, annaID), http.StatusCreated)
+	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodPost, paymentsPath, `{"childId":11,"amount":1000}`, treasurerID), http.StatusCreated)
 	if got["status"] != "partial" || got["change"] != 0.0 || got["paidAmount"] != 1000.0 {
 		t.Fatalf("payment = %v, want a partial payment of 1000 without change", got)
 	}
@@ -606,17 +620,17 @@ func TestPayRejected(t *testing.T) {
 		status  int
 		message string
 	}{
-		"missing child":      {paymentsPath, `{"amount":5000}`, piotrID, nil, http.StatusBadRequest, ""},
-		"zero amount":        {paymentsPath, `{"childId":11,"amount":0}`, piotrID, nil, http.StatusBadRequest, ""},
-		"negative amount":    {paymentsPath, `{"childId":11,"amount":-500}`, piotrID, nil, http.StatusBadRequest, ""},
-		"too much":           {paymentsPath, `{"childId":11,"amount":10000001}`, piotrID, nil, http.StatusBadRequest, ""},
-		"child not in class": {paymentsPath, validPayment, piotrID, fundraiser.ErrChildNotInClass, http.StatusNotFound, "child not found"},
-		"already paid":       {paymentsPath, validPayment, piotrID, fundraiser.ErrAlreadyPaid, http.StatusConflict, "child has already paid the whole amount"},
-		"insufficient funds": {paymentsPath, validPayment, piotrID, ledger.ErrInsufficientFunds, http.StatusUnprocessableEntity, "insufficient funds"},
-		"deleted meanwhile":  {paymentsPath, validPayment, piotrID, gorm.ErrRecordNotFound, http.StatusNotFound, "fundraiser not found"},
-		"database down":      {paymentsPath, validPayment, piotrID, errors.New("database is down"), http.StatusInternalServerError, "internal server error"},
-		"not a member":       {paymentsPath, validPayment, marekID, nil, http.StatusNotFound, "fundraiser not found"},
-		"missing fundraiser": {fundraisersPath + "/99/payments", validPayment, piotrID, nil, http.StatusNotFound, "fundraiser not found"},
+		"missing child":      {paymentsPath, `{"amount":5000}`, parentID, nil, http.StatusBadRequest, ""},
+		"zero amount":        {paymentsPath, `{"childId":11,"amount":0}`, parentID, nil, http.StatusBadRequest, ""},
+		"negative amount":    {paymentsPath, `{"childId":11,"amount":-500}`, parentID, nil, http.StatusBadRequest, ""},
+		"too much":           {paymentsPath, `{"childId":11,"amount":10000001}`, parentID, nil, http.StatusBadRequest, ""},
+		"child not in class": {paymentsPath, validPayment, parentID, fundraiser.ErrChildNotInClass, http.StatusNotFound, "child not found"},
+		"already paid":       {paymentsPath, validPayment, parentID, fundraiser.ErrAlreadyPaid, http.StatusConflict, "child has already paid the whole amount"},
+		"insufficient funds": {paymentsPath, validPayment, parentID, ledger.ErrInsufficientFunds, http.StatusUnprocessableEntity, "insufficient funds"},
+		"deleted meanwhile":  {paymentsPath, validPayment, parentID, gorm.ErrRecordNotFound, http.StatusNotFound, "fundraiser not found"},
+		"database down":      {paymentsPath, validPayment, parentID, errors.New("database is down"), http.StatusInternalServerError, "internal server error"},
+		"not a member":       {paymentsPath, validPayment, outsiderID, nil, http.StatusNotFound, "fundraiser not found"},
+		"missing fundraiser": {fundraisersPath + "/99/payments", validPayment, parentID, nil, http.StatusNotFound, "fundraiser not found"},
 		"unauthorized":       {paymentsPath, validPayment, 0, nil, http.StatusUnauthorized, ""},
 	}
 
@@ -641,32 +655,32 @@ func TestListPayments(t *testing.T) {
 	fundraisers := newFundraisers()
 	fundraisers.add()
 	fundraisers.payments = []fundraiser.Payment{
-		{FundraiserPayment: model.FundraiserPayment{ID: 33, Child: ola, Amount: -500, CreatedAt: paidAt.Add(2 * time.Hour)}, PaidBy: piotr},
-		{FundraiserPayment: model.FundraiserPayment{ID: 32, Child: ola, Amount: 1000, CreatedAt: paidAt.Add(time.Hour)}, PaidBy: anna},
-		{FundraiserPayment: model.FundraiserPayment{ID: 31, Child: ola, Amount: 3500, CreatedAt: paidAt}, PaidBy: piotr},
+		{FundraiserPayment: model.FundraiserPayment{ID: 33, Child: child, Amount: -500, CreatedAt: paidAt.Add(2 * time.Hour)}, PaidBy: parent},
+		{FundraiserPayment: model.FundraiserPayment{ID: 32, Child: child, Amount: 1000, CreatedAt: paidAt.Add(time.Hour)}, PaidBy: treasurer},
+		{FundraiserPayment: model.FundraiserPayment{ID: 31, Child: child, Amount: 3500, CreatedAt: paidAt}, PaidBy: parent},
 	}
 
-	got := decode[[]map[string]any](t, serve(t, fundraisers, http.MethodGet, paymentsPath, "", piotrID), http.StatusOK)
+	got := decode[[]map[string]any](t, serve(t, fundraisers, http.MethodGet, paymentsPath, "", parentID), http.StatusOK)
 
-	child := map[string]any{"id": 11.0, "firstName": "Ola", "lastName": "Nowak", "avatarUrl": nil}
+	childJSON := map[string]any{"id": 11.0, "firstName": "Ola", "lastName": "Nowak", "avatarUrl": nil}
 	want := []map[string]any{
 		{
 			"id":        33.0,
-			"child":     child,
+			"child":     childJSON,
 			"paidBy":    map[string]any{"id": 2.0, "firstName": "Piotr", "lastName": "Nowak", "avatarUrl": nil},
 			"amount":    -500.0,
 			"createdAt": "2027-01-12T11:00:00Z",
 		},
 		{
 			"id":        32.0,
-			"child":     child,
-			"paidBy":    map[string]any{"id": 1.0, "firstName": "Anna", "lastName": "Kowalska", "avatarUrl": testStorageURL + "avatars/" + annaAvatar},
+			"child":     childJSON,
+			"paidBy":    map[string]any{"id": 1.0, "firstName": "Anna", "lastName": "Kowalska", "avatarUrl": testStorageURL + "avatars/" + treasurerAvatar},
 			"amount":    1000.0,
 			"createdAt": "2027-01-12T10:00:00Z",
 		},
 		{
 			"id":        31.0,
-			"child":     child,
+			"child":     childJSON,
 			"paidBy":    map[string]any{"id": 2.0, "firstName": "Piotr", "lastName": "Nowak", "avatarUrl": nil},
 			"amount":    3500.0,
 			"createdAt": "2027-01-12T09:00:00Z",
@@ -679,10 +693,109 @@ func TestListPaymentsRejected(t *testing.T) {
 	fundraisers := newFundraisers()
 	fundraisers.add()
 
-	got := decode[[]map[string]any](t, serve(t, fundraisers, http.MethodGet, paymentsPath, "", annaID), http.StatusOK)
+	got := decode[[]map[string]any](t, serve(t, fundraisers, http.MethodGet, paymentsPath, "", treasurerID), http.StatusOK)
 	if len(got) != 0 {
 		t.Fatalf("payments = %v, want an empty list", got)
 	}
-	decode[map[string]any](t, serve(t, fundraisers, http.MethodGet, paymentsPath, "", marekID), http.StatusNotFound)
-	decode[map[string]any](t, serve(t, fundraisers, http.MethodGet, fundraisersPath+"/99/payments", "", annaID), http.StatusNotFound)
+	decode[map[string]any](t, serve(t, fundraisers, http.MethodGet, paymentsPath, "", outsiderID), http.StatusNotFound)
+	decode[map[string]any](t, serve(t, fundraisers, http.MethodGet, fundraisersPath+"/99/payments", "", treasurerID), http.StatusNotFound)
+}
+
+func withdrawalOf(amount, paidAmount int64) *fundraiser.WithdrawResult {
+	return &fundraiser.WithdrawResult{
+		Payment: fundraiser.Payment{
+			FundraiserPayment: model.FundraiserPayment{
+				ID:         34,
+				Fundraiser: model.Fundraiser{ID: 1, AmountPerChild: 4500},
+				Child:      child,
+				Amount:     amount,
+				CreatedAt:  paidAt,
+			},
+			PaidBy: parent,
+		},
+		PaidAmount: paidAmount,
+	}
+}
+
+func TestWithdrawPaymentsForChild(t *testing.T) {
+	fundraisers := newFundraisers()
+	fundraisers.add()
+	fundraisers.withdrawal = withdrawalOf(-3500, 1000)
+
+	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodPost, withdrawPath, "", parentID), http.StatusCreated)
+
+	want := map[string]any{
+		"id":         34.0,
+		"child":      map[string]any{"id": 11.0, "firstName": "Ola", "lastName": "Nowak", "avatarUrl": nil},
+		"paidBy":     map[string]any{"id": 2.0, "firstName": "Piotr", "lastName": "Nowak", "avatarUrl": nil},
+		"amount":     -3500.0,
+		"createdAt":  "2027-01-12T09:00:00Z",
+		"paidAmount": 1000.0,
+		"status":     "partial",
+	}
+	assertJSON(t, got, want)
+	wantParams := []fundraiser.WithdrawParams{{FundraiserID: 1, ChildID: child.ID, PaidByID: parentID}}
+	if !slices.Equal(fundraisers.withdrawn, wantParams) {
+		t.Fatalf("withdrawals = %+v, want %+v", fundraisers.withdrawn, wantParams)
+	}
+}
+
+func TestWithdrawEverythingPaidLeavesChildUnpaid(t *testing.T) {
+	fundraisers := newFundraisers()
+	fundraisers.add()
+	fundraisers.withdrawal = withdrawalOf(-4500, 0)
+
+	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodPost, withdrawPath, "", parentID), http.StatusCreated)
+
+	if got["amount"] != -4500.0 || got["paidAmount"] != 0.0 || got["status"] != "unpaid" {
+		t.Fatalf("withdrawal = %v, want -4500 withdrawn and the child unpaid", got)
+	}
+}
+
+func TestTreasurerWithdrawsTheirOwnPayment(t *testing.T) {
+	fundraisers := newFundraisers()
+	fundraisers.add()
+	fundraisers.withdrawal = withdrawalOf(-4500, 0)
+
+	decode[map[string]any](t, serve(t, fundraisers, http.MethodPost, withdrawPath, "", treasurerID), http.StatusCreated)
+
+	if len(fundraisers.withdrawn) != 1 || fundraisers.withdrawn[0].PaidByID != treasurerID {
+		t.Fatalf("withdrawals = %+v, want one of the treasurer's own payments", fundraisers.withdrawn)
+	}
+}
+
+func TestWithdrawRejected(t *testing.T) {
+	tests := map[string]struct {
+		path        string
+		userID      int64
+		withdrawErr error
+		status      int
+		message     string
+	}{
+		"nothing to withdraw":      {withdrawPath, parentID, fundraiser.ErrNothingToWithdraw, http.StatusConflict, "nothing to withdraw for the child"},
+		"fundraiser account short": {withdrawPath, parentID, ledger.ErrInsufficientFunds, http.StatusUnprocessableEntity, "not enough money in the fundraiser account"},
+		"deleted meanwhile":        {withdrawPath, parentID, gorm.ErrRecordNotFound, http.StatusNotFound, "fundraiser not found"},
+		"database down":            {withdrawPath, parentID, errors.New("database is down"), http.StatusInternalServerError, "internal server error"},
+		"invalid child id":         {fundraisersPath + "/1/children/abc/withdraw", parentID, nil, http.StatusNotFound, "child not found"},
+		"not a member":             {withdrawPath, outsiderID, nil, http.StatusNotFound, "fundraiser not found"},
+		"missing fundraiser":       {fundraisersPath + "/99/children/11/withdraw", parentID, nil, http.StatusNotFound, "fundraiser not found"},
+		"unauthorized":             {withdrawPath, 0, nil, http.StatusUnauthorized, ""},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			fundraisers := newFundraisers()
+			fundraisers.add()
+			fundraisers.withdrawErr = test.withdrawErr
+
+			got := decode[map[string]any](t, serve(t, fundraisers, http.MethodPost, test.path, "", test.userID), test.status)
+
+			if test.message != "" && got["error"] != test.message {
+				t.Fatalf("error = %v, want %q", got["error"], test.message)
+			}
+			if len(fundraisers.withdrawn) != 0 {
+				t.Fatalf("withdrawals = %+v, want none", fundraisers.withdrawn)
+			}
+		})
+	}
 }

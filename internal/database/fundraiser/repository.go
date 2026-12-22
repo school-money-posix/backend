@@ -10,8 +10,9 @@ import (
 )
 
 var (
-	ErrChildNotInClass = errors.New("child is not in the class of the fundraiser")
-	ErrAlreadyPaid     = errors.New("child has already paid the whole amount")
+	ErrChildNotInClass   = errors.New("child is not in the class of the fundraiser")
+	ErrAlreadyPaid       = errors.New("child has already paid the whole amount")
+	ErrNothingToWithdraw = errors.New("nothing to withdraw for the child")
 )
 
 type FundraiserRepository interface {
@@ -23,6 +24,7 @@ type FundraiserRepository interface {
 	SetLogoID(ctx context.Context, id int64, logoID *string) (*string, error)
 	Pay(ctx context.Context, params PayParams) (*PayResult, error)
 	ListPayments(ctx context.Context, id int64) ([]Payment, error)
+	Withdraw(ctx context.Context, params WithdrawParams) (*WithdrawResult, error)
 }
 
 type Child struct {
@@ -45,6 +47,17 @@ type Payment struct {
 type PayResult struct {
 	Payment
 	Change     int64
+	PaidAmount int64
+}
+
+type WithdrawParams struct {
+	FundraiserID int64
+	ChildID      int64
+	PaidByID     int64
+}
+
+type WithdrawResult struct {
+	Payment
 	PaidAmount int64
 }
 
