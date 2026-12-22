@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"slices"
 
@@ -33,6 +34,33 @@ func Auth(accessTokens *util.JWTManager) gin.HandlerFunc {
 
 		ctx.Set(userIDKey, userID)
 		ctx.Set(userRoleKey, role)
+		ctx.Next()
+	}
+}
+
+type blockChecker interface {
+	IsBlocked(ctx context.Context, userID int64) (bool, error)
+}
+
+// NotBlocked rejects requests of users an admin has blocked, so a block works at once
+// and not only when the access token expires. It must run after Auth.
+func NotBlocked(blocks blockChecker) gin.HandlerFunc {
+	return func(ctx *gin.Context) {
+		userID, ok := UserID(ctx)
+		if !ok {
+			abort(ctx, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		blocked, err := blocks.IsBlocked(ctx.Request.Context(), userID)
+		if err != nil {
+			handlers.InternalError(ctx, "check if user is blocked", err)
+			ctx.Abort()
+			return
+		}
+		if blocked {
+			abort(ctx, http.StatusForbidden, handlers.AccountBlockedMessage)
+			return
+		}
 		ctx.Next()
 	}
 }

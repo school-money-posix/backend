@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -144,5 +146,45 @@ func TestUserID(t *testing.T) {
 	ctx.Set(userIDKey, int64(42))
 	if id, ok := UserID(ctx); !ok || id != 42 {
 		t.Fatalf("UserID = (%d, %t), want (42, true)", id, ok)
+	}
+}
+
+type fakeBlocks struct {
+	blocked map[int64]bool
+	err     error
+}
+
+func (f fakeBlocks) IsBlocked(_ context.Context, userID int64) (bool, error) {
+	return f.blocked[userID], f.err
+}
+
+func TestNotBlocked(t *testing.T) {
+	tests := []struct {
+		name     string
+		blocks   fakeBlocks
+		wantCode int
+	}{
+		{name: "user is not blocked", blocks: fakeBlocks{}, wantCode: http.StatusOK},
+		{name: "user is blocked", blocks: fakeBlocks{blocked: map[int64]bool{7: true}}, wantCode: http.StatusForbidden},
+		{name: "other user is blocked", blocks: fakeBlocks{blocked: map[int64]bool{8: true}}, wantCode: http.StatusOK},
+		{name: "lookup fails", blocks: fakeBlocks{err: errors.New("db down")}, wantCode: http.StatusInternalServerError},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := do(t, newRouter(NotBlocked(tt.blocks)), token(t, secret, time.Minute, 7, model.RoleUser))
+			if rec.Code != tt.wantCode {
+				t.Fatalf("status = %d, want %d (body %q)", rec.Code, tt.wantCode, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestNotBlockedWithoutAuth(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/protected", NotBlocked(fakeBlocks{}), func(ctx *gin.Context) { ctx.Status(http.StatusOK) })
+
+	if rec := do(t, r, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
 	}
 }
