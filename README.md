@@ -81,6 +81,14 @@ There is no financial target to set: every child owes `amountPerChild`, so `targ
 
 `GET /fundraisers/{id}/payments` lists who paid for which child, how much and when, newest first. Refunds are in the list too, with a negative `amount` and the person who got the money back as `paidBy`. Who paid is not stored with the payment but taken from its transfer: the wallet it came from, or for a refund the wallet it went to.
 
+### Admin users
+
+The `/admin` endpoints need the `admin` role; any other user gets `403`.
+
+`GET /admin/users` lists the registered parents and treasurers, newest first; admins are not in the list. `search` matches a part of the first name, last name or e-mail, `status` is `active` or `blocked`, and `limit` and `offset` page through the result, with `total` counting all matches. A user is a `treasurer` if they are the treasurer of any class and a `parent` otherwise. `classes` has the names of the classes they treasure and of the classes their children are approved in. `registeredAt` of users who signed up before it was recorded is the time of the migration.
+
+`POST /admin/users/{id}/block` and `POST /admin/users/{id}/unblock` take a required `reason` (up to 1000 characters) and return `204`. A blocked user is turned away at once: their requests, `POST /auth/login` and `POST /auth/refresh` all return `403` with `account is blocked`, and the cookies of a refresh are cleared. Login checks the password first, so the answer doesn't show whether an account is blocked to someone who doesn't know it. Blocking a blocked user or unblocking an active one returns `409`, and an admin can't be blocked (`403`). Every block is kept with its reason, who did it and when, and the reason of lifting it, so the history stays after an unblock; while a user is blocked, `block` in their list entry has the date and the reason.
+
 ### Tests
 
 ```sh
