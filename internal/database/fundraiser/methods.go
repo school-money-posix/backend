@@ -274,6 +274,52 @@ func (r *fundraiserRepository) ListPayments(ctx context.Context, id int64) ([]Pa
 	return list, nil
 }
 
+func (r *fundraiserRepository) Withdraw(ctx context.Context, params WithdrawParams) (*WithdrawResult, error) {
+	var withdrawal WithdrawResult
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		fundraiser, err := lockFundraiser(ctx, tx, params.FundraiserID)
+		if err != nil {
+			return err
+		}
+		payer, err := gorm.G[model.User](tx).
+			Where("id = ?", params.PaidByID).
+			First(ctx)
+		if err != nil {
+			return err
+		}
+		payments, err := findPayments(ctx, tx, "fundraiser_id = ? AND child_id = ?", fundraiser.ID, params.ChildID)
+		if err != nil {
+			return err
+		}
+		if payer.WalletAccountID == nil || len(payments) == 0 {
+			return ErrNothingToWithdraw
+		}
+
+		childPayments := groupByChildAndPayer(payments)[0]
+		paidByPayer := childPayments.amountPaidBy(*payer.WalletAccountID)
+		if paidByPayer.amount <= 0 {
+			return ErrNothingToWithdraw
+		}
+		withdrawn, err := transferBackToPayers(ctx, tx, fundraiser, childPayments.child, []payerAmount{paidByPayer}, "Withdrawal")
+		if err != nil {
+			return err
+		}
+		stillPaid, err := paidFor(tx, fundraiser.ID, childPayments.child.ID)
+		if err != nil {
+			return err
+		}
+
+		withdrawal.FundraiserPayment = withdrawn[0]
+		withdrawal.Fundraiser, withdrawal.Child, withdrawal.PaidBy = fundraiser, childPayments.child, payer
+		withdrawal.PaidAmount = stillPaid
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &withdrawal, nil
+}
+
 func lockFundraiser(ctx context.Context, tx *gorm.DB, id int64) (model.Fundraiser, error) {
 	return gorm.G[model.Fundraiser](
 		tx,
@@ -316,7 +362,7 @@ func RefundRemovedChild(ctx context.Context, tx *gorm.DB, classID, childID int64
 	}
 	for _, fundraiser := range fundraisers {
 		for _, childPayments := range groupByChildAndPayer(paymentsOfFundraiser[fundraiser.ID]) {
-			err := transferBackToPayers(ctx, tx, fundraiser, childPayments.child, childPayments.payers, "Refund")
+			_, err := transferBackToPayers(ctx, tx, fundraiser, childPayments.child, childPayments.payers, "Refund")
 			if err != nil {
 				return err
 			}
@@ -336,7 +382,7 @@ func refundOverpaid(ctx context.Context, tx *gorm.DB, fundraiser model.Fundraise
 			continue
 		}
 		refunds := childPayments.splitAmongPayers(excess)
-		if err := transferBackToPayers(ctx, tx, fundraiser, childPayments.child, refunds, "Refund"); err != nil {
+		if _, err := transferBackToPayers(ctx, tx, fundraiser, childPayments.child, refunds, "Refund"); err != nil {
 			return err
 		}
 	}
@@ -409,8 +455,18 @@ func (childPayments *paymentsForChild) splitAmongPayers(amount int64) []payerAmo
 	return split
 }
 
-func transferBackToPayers(ctx context.Context, tx *gorm.DB, fundraiser model.Fundraiser, child model.Child, payers []payerAmount, reason string) error {
+func (childPayments *paymentsForChild) amountPaidBy(walletID int64) payerAmount {
+	for _, payer := range childPayments.payers {
+		if payer.walletID == walletID {
+			return payer
+		}
+	}
+	return payerAmount{walletID: walletID}
+}
+
+func transferBackToPayers(ctx context.Context, tx *gorm.DB, fundraiser model.Fundraiser, child model.Child, payers []payerAmount, reason string) ([]model.FundraiserPayment, error) {
 	details := reason + " for " + child.FirstName + " " + child.LastName
+	var transferredBack []model.FundraiserPayment
 	for _, payer := range payers {
 		if payer.amount == 0 {
 			continue
@@ -424,17 +480,18 @@ func transferBackToPayers(ctx context.Context, tx *gorm.DB, fundraiser model.Fun
 			Details:       details,
 		})
 		if err != nil {
-			return err
+			return nil, err
 		}
-		transferredBack := model.FundraiserPayment{
+		payment := model.FundraiserPayment{
 			FundraiserID: fundraiser.ID,
 			ChildID:      child.ID,
 			TransferID:   transfer.ID,
 			Amount:       -payer.amount,
 		}
-		if err := gorm.G[model.FundraiserPayment](tx).Create(ctx, &transferredBack); err != nil {
-			return err
+		if err := gorm.G[model.FundraiserPayment](tx).Create(ctx, &payment); err != nil {
+			return nil, err
 		}
+		transferredBack = append(transferredBack, payment)
 	}
-	return nil
+	return transferredBack, nil
 }
