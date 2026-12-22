@@ -20,6 +20,7 @@ const basePath = "/admin"
 
 type adminStore interface {
 	ListUsers(ctx context.Context, params adminrepo.ListUsersParams) (*adminrepo.UserList, error)
+	GetUser(ctx context.Context, id int64) (*adminrepo.UserDetails, error)
 	BlockUser(ctx context.Context, userID, adminID int64, reason string) (*model.UserBlock, error)
 	UnblockUser(ctx context.Context, userID, adminID int64, reason string) (*model.UserBlock, error)
 }
@@ -36,6 +37,7 @@ func NewHandler(admin adminStore, store storage.Storage) *Handler {
 func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g := r.Group(basePath, middleware.RequireRole(model.RoleAdmin))
 	g.GET("/users", h.ListUsers)
+	g.GET("/users/:id", h.GetUser)
 	g.POST("/users/:id/block", h.BlockUser)
 	g.POST("/users/:id/unblock", h.UnblockUser)
 }
@@ -71,6 +73,30 @@ func (h *Handler) ListUsers(ctx *gin.Context) {
 
 // @Tags admin
 // @Param id path int true "user id"
+// @Success 200 {object} UserDetailsResponse
+// @Failure 400,401,403,404,500 {object} handlers.ErrorResponse
+// @Router /admin/users/{id} [get]
+func (h *Handler) GetUser(ctx *gin.Context) {
+	userID, ok := userIDParam(ctx)
+	if !ok {
+		return
+	}
+
+	details, err := h.admin.GetUser(ctx.Request.Context(), userID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		handlers.Error(ctx, http.StatusNotFound, "user not found")
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "get user", err)
+		return
+	}
+
+	ctx.JSON(http.StatusOK, newUserDetailsResponse(details, h.store))
+}
+
+// @Tags admin
+// @Param id path int true "user id"
 // @Param body body ReasonRequest true "reason of the block, max 1000 characters"
 // @Success 204
 // @Failure 400,401,403,404,500 {object} handlers.ErrorResponse
@@ -97,9 +123,8 @@ func (h *Handler) changeBlock(ctx *gin.Context, msg string, change func(ctx cont
 		handlers.Error(ctx, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	userID, err := strconv.ParseInt(ctx.Param("id"), 10, 64)
-	if err != nil || userID < 1 {
-		handlers.Error(ctx, http.StatusBadRequest, "invalid user id")
+	userID, ok := userIDParam(ctx)
+	if !ok {
 		return
 	}
 	var req ReasonRequest
@@ -126,4 +151,13 @@ func (h *Handler) changeBlock(ctx *gin.Context, msg string, change func(ctx cont
 	default:
 		ctx.Status(http.StatusNoContent)
 	}
+}
+
+func userIDParam(ctx *gin.Context) (int64, bool) {
+	userID, err := strconv.ParseInt(ctx.Param("id"), 10, 64)
+	if err != nil || userID < 1 {
+		handlers.Error(ctx, http.StatusBadRequest, "invalid user id")
+		return 0, false
+	}
+	return userID, true
 }

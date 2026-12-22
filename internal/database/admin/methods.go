@@ -59,6 +59,53 @@ func (r *adminRepository) ListUsers(ctx context.Context, params ListUsersParams)
 	return &UserList{Items: items, Total: total}, nil
 }
 
+func (r *adminRepository) GetUser(ctx context.Context, id int64) (*UserDetails, error) {
+	u, err := gorm.G[model.User](r.db).Where("id = ? AND role = ?", id, model.RoleUser).First(ctx)
+	if err != nil {
+		return nil, err
+	}
+	details := UserDetails{User: u, Classes: []UserClass{}, Children: []model.Child{}, Blocks: []model.UserBlock{}}
+
+	err = r.db.WithContext(ctx).Raw(`
+		SELECT classes.id, classes.name, classes.school, BOOL_OR(member.is_treasurer) AS is_treasurer
+		FROM (
+			SELECT id AS class_id, TRUE AS is_treasurer FROM classes WHERE treasurer_id = ?
+			UNION ALL
+			SELECT class_memberships.class_id, FALSE
+			FROM child_parents
+			JOIN class_memberships ON class_memberships.child_id = child_parents.child_id AND class_memberships.joined_at IS NOT NULL
+			WHERE child_parents.user_id = ?
+		) member
+		JOIN classes ON classes.id = member.class_id
+		GROUP BY classes.id
+		ORDER BY classes.name, classes.id`, id, id).Scan(&details.Classes).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range details.Classes {
+		details.IsTreasurer = details.IsTreasurer || c.IsTreasurer
+	}
+
+	err = r.db.WithContext(ctx).
+		Joins("JOIN child_parents ON child_parents.child_id = children.id AND child_parents.user_id = ?", id).
+		Preload("Membership.Class").
+		Order("children.first_name, children.last_name, children.id").
+		Find(&details.Children).Error
+	if err != nil {
+		return nil, err
+	}
+
+	err = r.db.WithContext(ctx).
+		Preload("BlockedBy").Preload("UnblockedBy").
+		Where("user_id = ?", id).
+		Order("blocked_at DESC, id DESC").
+		Find(&details.Blocks).Error
+	if err != nil {
+		return nil, err
+	}
+	return &details, nil
+}
+
 func activeBlocks(db *gorm.DB) *gorm.DB {
 	return db.Table("user_blocks").Select("1").Where("user_blocks.user_id = users.id AND user_blocks.unblocked_at IS NULL")
 }
