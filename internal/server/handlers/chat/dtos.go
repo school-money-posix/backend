@@ -13,9 +13,9 @@ import (
 )
 
 const (
-	maxBodyLength  = 2000
-	defaultLimit   = 50
-	maxLimit       = 100
+	maxBodyLength = 2000
+	defaultLimit  = 50
+	maxLimit      = 100
 )
 
 type PersonResponse struct {
@@ -64,7 +64,7 @@ type MessagesResponse struct {
 type ClassChatResponse struct {
 	ClassID     int64          `json:"classId"`
 	Name        string         `json:"name" example:"3B"`
-	School      string         `json:"school" example:"Szkoła Podstawowa nr 12 w Łodzi"`
+	School      string         `json:"school" example:"Maple Primary School"`
 	Treasurer   PersonResponse `json:"treasurer"`
 	ParentCount int64          `json:"parentCount"`
 	Unread      int64          `json:"unread"`
@@ -76,7 +76,7 @@ type ParticipantResponse struct {
 	Role      chat.Role `json:"role,omitempty" enums:"admin,treasurer,parent"`
 	ClassName string    `json:"className,omitempty" example:"3B"`
 	School    string    `json:"school,omitempty"`
-	ChildName string    `json:"childName,omitempty" example:"Ola"`
+	ChildName string    `json:"childName,omitempty" example:"Lily"`
 }
 
 func newParticipantResponse(u *model.User, c chat.Context, store storage.Storage) ParticipantResponse {

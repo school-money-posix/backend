@@ -20,9 +20,9 @@ import (
 )
 
 const (
-	annaID  = int64(1) // treasurer
-	piotrID = int64(2) // parent
-	classID = int64(5)
+	treasurerID = int64(1)
+	parentID    = int64(2)
+	classID     = int64(5)
 )
 
 var sentAt = time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
@@ -36,9 +36,9 @@ type fakeChats struct {
 	read     []int64
 	unread   int64
 
-	direct     []chat.DirectConversation // conversations of piotrID
+	direct     []chat.DirectConversation // conversations of parentID
 	candidates []chat.Candidate
-	allowed    map[int64]bool // who piotrID may start a conversation with
+	allowed    map[int64]bool // who parentID may start a conversation with
 	describe   map[int64]chat.Context
 	started    []int64
 	query      string
@@ -46,7 +46,7 @@ type fakeChats struct {
 }
 
 func newChats() *fakeChats {
-	return &fakeChats{members: map[int64]bool{annaID: true, piotrID: true}, allowed: map[int64]bool{}}
+	return &fakeChats{members: map[int64]bool{treasurerID: true, parentID: true}, allowed: map[int64]bool{}}
 }
 
 func (f *fakeChats) ClassChat(_ context.Context, id, userID int64) (*chat.ClassChat, error) {
@@ -54,7 +54,7 @@ func (f *fakeChats) ClassChat(_ context.Context, id, userID int64) (*chat.ClassC
 		return nil, gorm.ErrRecordNotFound
 	}
 	return &chat.ClassChat{
-		Class:       model.Class{ID: classID, Name: "3B", School: "SP 12", Treasurer: model.User{ID: annaID, FirstName: "Anna", LastName: "Kowalska"}},
+		Class:       model.Class{ID: classID, Name: "3B", School: "Maple Primary School", Treasurer: model.User{ID: treasurerID, FirstName: "Grace", LastName: "Harper"}},
 		ParentCount: 12,
 	}, nil
 }
@@ -68,7 +68,7 @@ func (f *fakeChats) ClassConversation(context.Context, int64) (*model.Conversati
 }
 
 func (f *fakeChats) CreateMessage(_ context.Context, conversationID, senderID int64, body string) (*model.Message, error) {
-	m := model.Message{ID: int64(len(f.messages) + 1), ConversationID: conversationID, SenderID: senderID, Body: body, CreatedAt: sentAt, Sender: model.User{ID: senderID, FirstName: "Piotr", LastName: "Nowak"}}
+	m := model.Message{ID: int64(len(f.messages) + 1), ConversationID: conversationID, SenderID: senderID, Body: body, CreatedAt: sentAt, Sender: model.User{ID: senderID, FirstName: "Oliver", LastName: "Nash"}}
 	f.messages = append(f.messages, m)
 	return &m, nil
 }
@@ -90,8 +90,8 @@ func (f *fakeChats) Unread(context.Context, int64, int64) (int64, error) {
 func TestGetClassChat(t *testing.T) {
 	chats := newChats()
 	chats.unread = 3
-	got := decode[ClassChatResponse](t, serve(t, chats, "GET", "/classes/5/chat", "", piotrID), http.StatusOK)
-	want := ClassChatResponse{ClassID: classID, Name: "3B", School: "SP 12", Treasurer: PersonResponse{ID: annaID, FirstName: "Anna", LastName: "Kowalska"}, ParentCount: 12, Unread: 3}
+	got := decode[ClassChatResponse](t, serve(t, chats, "GET", "/classes/5/chat", "", parentID), http.StatusOK)
+	want := ClassChatResponse{ClassID: classID, Name: "3B", School: "Maple Primary School", Treasurer: PersonResponse{ID: treasurerID, FirstName: "Grace", LastName: "Harper"}, ParentCount: 12, Unread: 3}
 	assertJSON(t, got, want)
 }
 
@@ -107,10 +107,10 @@ func TestClassChatIsOnlyForMembers(t *testing.T) {
 			if rec := serve(t, chats, tt.method, tt.path, tt.body, 99); rec.Code != http.StatusNotFound {
 				t.Fatalf("stranger: status = %d, want 404", rec.Code)
 			}
-			if rec := serve(t, chats, tt.method, strings.Replace(tt.path, "/5/", "/6/", 1), tt.body, piotrID); rec.Code != http.StatusNotFound {
+			if rec := serve(t, chats, tt.method, strings.Replace(tt.path, "/5/", "/6/", 1), tt.body, parentID); rec.Code != http.StatusNotFound {
 				t.Fatalf("other class: status = %d, want 404", rec.Code)
 			}
-			if rec := serve(t, chats, tt.method, strings.Replace(tt.path, "/5/", "/abc/", 1), tt.body, piotrID); rec.Code != http.StatusNotFound {
+			if rec := serve(t, chats, tt.method, strings.Replace(tt.path, "/5/", "/abc/", 1), tt.body, parentID); rec.Code != http.StatusNotFound {
 				t.Fatalf("bad class id: status = %d, want 404", rec.Code)
 			}
 			if rec := serve(t, chats, tt.method, tt.path, tt.body, 0); rec.Code != http.StatusUnauthorized {
@@ -125,8 +125,8 @@ func TestClassChatIsOnlyForMembers(t *testing.T) {
 
 func TestSendClassMessage(t *testing.T) {
 	chats := newChats()
-	got := decode[MessageResponse](t, serve(t, chats, "POST", "/classes/5/chat/messages", `{"body":"  Hello everyone \n"}`, piotrID), http.StatusCreated)
-	want := MessageResponse{ID: 1, Body: "Hello everyone", CreatedAt: sentAt, Sender: PersonResponse{ID: piotrID, FirstName: "Piotr", LastName: "Nowak"}, Mine: true}
+	got := decode[MessageResponse](t, serve(t, chats, "POST", "/classes/5/chat/messages", `{"body":"  Hello everyone \n"}`, parentID), http.StatusCreated)
+	want := MessageResponse{ID: 1, Body: "Hello everyone", CreatedAt: sentAt, Sender: PersonResponse{ID: parentID, FirstName: "Oliver", LastName: "Nash"}, Mine: true}
 	assertJSON(t, got, want)
 	if len(chats.messages) != 1 || chats.messages[0].ConversationID != 9 || chats.messages[0].Body != "Hello everyone" {
 		t.Fatalf("stored messages = %+v, want one trimmed message in conversation 9", chats.messages)
@@ -143,7 +143,7 @@ func TestSendClassMessageValidation(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			chats := newChats()
-			if rec := serve(t, chats, "POST", "/classes/5/chat/messages", body, piotrID); rec.Code != http.StatusBadRequest {
+			if rec := serve(t, chats, "POST", "/classes/5/chat/messages", body, parentID); rec.Code != http.StatusBadRequest {
 				t.Fatalf("status = %d, want 400 (body %q)", rec.Code, rec.Body.String())
 			}
 			if len(chats.messages) != 0 {
@@ -152,17 +152,17 @@ func TestSendClassMessageValidation(t *testing.T) {
 		})
 	}
 	chats := newChats()
-	long := strings.Repeat("ł", 2000)
-	if rec := serve(t, chats, "POST", "/classes/5/chat/messages", `{"body":"`+long+`"}`, piotrID); rec.Code != http.StatusCreated {
+	long := strings.Repeat("é", 2000)
+	if rec := serve(t, chats, "POST", "/classes/5/chat/messages", `{"body":"`+long+`"}`, parentID); rec.Code != http.StatusCreated {
 		t.Fatalf("2000 characters: status = %d, want 201", rec.Code)
 	}
 }
 
 func TestListClassMessages(t *testing.T) {
 	chats := newChats()
-	serve(t, chats, "POST", "/classes/5/chat/messages", `{"body":"one"}`, piotrID)
+	serve(t, chats, "POST", "/classes/5/chat/messages", `{"body":"one"}`, parentID)
 
-	got := decode[MessagesResponse](t, serve(t, chats, "GET", "/classes/5/chat/messages", "", annaID), http.StatusOK)
+	got := decode[MessagesResponse](t, serve(t, chats, "GET", "/classes/5/chat/messages", "", treasurerID), http.StatusOK)
 	if len(got.Messages) != 1 || got.Messages[0].Mine {
 		t.Fatalf("messages = %+v, want one message that is not mine", got.Messages)
 	}
@@ -170,18 +170,18 @@ func TestListClassMessages(t *testing.T) {
 		t.Fatalf("default page = %+v, want the latest 50", chats.page)
 	}
 
-	decode[MessagesResponse](t, serve(t, chats, "GET", "/classes/5/chat/messages?limit=10&before=7", "", annaID), http.StatusOK)
+	decode[MessagesResponse](t, serve(t, chats, "GET", "/classes/5/chat/messages?limit=10&before=7", "", treasurerID), http.StatusOK)
 	if chats.page != (chat.MessagePage{Limit: 10, Before: 7}) {
 		t.Fatalf("page = %+v, want 10 before 7", chats.page)
 	}
-	decode[MessagesResponse](t, serve(t, chats, "GET", "/classes/5/chat/messages?after=3", "", annaID), http.StatusOK)
+	decode[MessagesResponse](t, serve(t, chats, "GET", "/classes/5/chat/messages?after=3", "", treasurerID), http.StatusOK)
 	if chats.page != (chat.MessagePage{Limit: 50, After: 3}) {
 		t.Fatalf("page = %+v, want 50 after 3", chats.page)
 	}
 }
 
 func TestListClassMessagesIsNeverNull(t *testing.T) {
-	rec := serve(t, newChats(), "GET", "/classes/5/chat/messages", "", piotrID)
+	rec := serve(t, newChats(), "GET", "/classes/5/chat/messages", "", parentID)
 	if got := strings.TrimSpace(rec.Body.String()); got != `{"messages":[]}` {
 		t.Fatalf("body = %s, want an empty list", got)
 	}
@@ -189,7 +189,7 @@ func TestListClassMessagesIsNeverNull(t *testing.T) {
 
 func TestListClassMessagesRejectsBadPaging(t *testing.T) {
 	for _, query := range []string{"limit=0", "limit=101", "limit=x", "before=0", "before=x", "after=-1", "before=1&after=2"} {
-		if rec := serve(t, newChats(), "GET", "/classes/5/chat/messages?"+query, "", piotrID); rec.Code != http.StatusBadRequest {
+		if rec := serve(t, newChats(), "GET", "/classes/5/chat/messages?"+query, "", parentID); rec.Code != http.StatusBadRequest {
 			t.Errorf("?%s: status = %d, want 400", query, rec.Code)
 		}
 	}
@@ -197,7 +197,7 @@ func TestListClassMessagesRejectsBadPaging(t *testing.T) {
 
 func TestReadClassChat(t *testing.T) {
 	chats := newChats()
-	if rec := serve(t, chats, "POST", "/classes/5/chat/read", "", piotrID); rec.Code != http.StatusNoContent {
+	if rec := serve(t, chats, "POST", "/classes/5/chat/read", "", parentID); rec.Code != http.StatusNoContent {
 		t.Fatalf("status = %d, want 204", rec.Code)
 	}
 	if len(chats.read) != 1 || chats.read[0] != 9 {
@@ -208,7 +208,7 @@ func TestReadClassChat(t *testing.T) {
 func TestStoreFailureIs500(t *testing.T) {
 	chats := newChats()
 	chats.err = context.DeadlineExceeded
-	if rec := serve(t, chats, "GET", "/classes/5/chat/messages", "", piotrID); rec.Code != http.StatusInternalServerError {
+	if rec := serve(t, chats, "GET", "/classes/5/chat/messages", "", parentID); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", rec.Code)
 	}
 }
@@ -272,7 +272,7 @@ func (f *fakeChats) FindDirect(_ context.Context, _, otherID int64) (*model.Conv
 }
 
 func (f *fakeChats) GetDirect(_ context.Context, id, userID int64) (*chat.DirectConversation, error) {
-	if userID != piotrID {
+	if userID != parentID {
 		return nil, gorm.ErrRecordNotFound
 	}
 	for _, d := range f.direct {
