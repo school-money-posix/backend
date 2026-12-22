@@ -10,12 +10,14 @@ import (
 	"school-money-posix/backend/internal/cache/token"
 	"school-money-posix/backend/internal/config"
 	"school-money-posix/backend/internal/database"
+	"school-money-posix/backend/internal/database/admin"
 	"school-money-posix/backend/internal/database/chat"
 	"school-money-posix/backend/internal/database/child"
 	"school-money-posix/backend/internal/database/class"
 	"school-money-posix/backend/internal/database/fundraiser"
 	"school-money-posix/backend/internal/database/user"
 	"school-money-posix/backend/internal/database/wallet"
+	adminHandlers "school-money-posix/backend/internal/server/handlers/admin"
 	"school-money-posix/backend/internal/server/handlers/auth"
 	chatHandlers "school-money-posix/backend/internal/server/handlers/chat"
 	"school-money-posix/backend/internal/server/handlers/children"
@@ -59,7 +61,8 @@ func Run(cfg *config.Config) error {
 
 	refreshTokenRepo := token.NewRefreshTokenRepository(rdb, cfg.Auth.RefreshTokenTTL)
 	jwtManager := util.NewJWTManager([]byte(cfg.Auth.AccessTokenSecret), cfg.Auth.AccessTokenTTL)
-	authHandler := auth.NewHandler(userRepo, store, refreshTokenRepo, jwtManager, cfg.Auth)
+	adminRepo := admin.NewAdminRepository(db)
+	authHandler := auth.NewHandler(userRepo, adminRepo, store, refreshTokenRepo, jwtManager, cfg.Auth)
 	usersHandler := users.NewHandler(userRepo, store)
 	childRepo := child.NewChildRepository(db)
 	childrenHandler := children.NewHandler(childRepo, userRepo, store)
@@ -70,6 +73,7 @@ func Run(cfg *config.Config) error {
 	chatHandler := chatHandlers.NewHandler(chat.NewChatRepository(db), store)
 	fundraiserRepo := fundraiser.NewFundraiserRepository(db)
 	fundraisersHandler := fundraisers.NewHandler(fundraiserRepo, classRepo, store)
+	adminHandler := adminHandlers.NewHandler(adminRepo, store)
 
 	r := gin.Default()
 
@@ -84,13 +88,14 @@ func Run(cfg *config.Config) error {
 
 	authHandler.RegisterRoutes(r)
 
-	protected := r.Group("/", middleware.Auth(jwtManager))
+	protected := r.Group("/", middleware.Auth(jwtManager), middleware.NotBlocked(adminRepo))
 	usersHandler.RegisterRoutes(protected)
 	childrenHandler.RegisterRoutes(protected)
 	classesHandler.RegisterRoutes(protected)
 	walletHandler.RegisterRoutes(protected)
 	chatHandler.RegisterRoutes(protected)
 	fundraisersHandler.RegisterRoutes(protected)
+	adminHandler.RegisterRoutes(protected)
 
 	addr := cfg.Server.Addr()
 	slog.Info("starting server", "addr", addr)

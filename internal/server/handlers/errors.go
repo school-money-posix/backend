@@ -7,6 +7,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// AccountBlockedMessage is the error shown to a user whose account an admin has blocked.
+const AccountBlockedMessage = "account is blocked"
+
 type ErrorResponse struct {
 	Error string `json:"error"`
 }
