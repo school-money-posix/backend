@@ -218,6 +218,42 @@ func (handler *Handler) MarkDirectConversationRead(ctx *gin.Context) {
 	handler.markConversationRead(ctx, userID, conversationID)
 }
 
+// @Summary Open a direct conversation messages socket
+// @Description WebSocket that sends each new message of the conversation as a MessageResponse.
+// @Description The client keeps it open by sending anything at least every 90 seconds.
+// @Description A page whose origin is not the frontend's gets 403.
+// @Tags conversations
+// @Param id path int true "Conversation ID"
+// @Success 101
+// @Failure 401,404,500 {object} handlers.ErrorResponse
+// @Router /conversations/{id}/messages/socket [get]
+func (handler *Handler) OpenDirectMessagesSocket(ctx *gin.Context) {
+	userID, conversationID, ok := handler.requireDirectConversationParticipant(ctx)
+	if !ok {
+		return
+	}
+	handler.serveMessagesSocket(ctx, userID, conversationID)
+}
+
+// @Summary Open a direct conversation unread count socket
+// @Description WebSocket that sends the user's unread count of the conversation
+// @Description as an UnreadCountResponse: once when it opens, then after each message
+// @Description from the other participant and each time the user marks the conversation as read.
+// @Description The client keeps it open by sending anything at least every 90 seconds.
+// @Description A page whose origin is not the frontend's gets 403.
+// @Tags conversations
+// @Param id path int true "Conversation ID"
+// @Success 101
+// @Failure 401,404,500 {object} handlers.ErrorResponse
+// @Router /conversations/{id}/unread-count/socket [get]
+func (handler *Handler) OpenDirectUnreadCountSocket(ctx *gin.Context) {
+	userID, conversationID, ok := handler.requireDirectConversationParticipant(ctx)
+	if !ok {
+		return
+	}
+	handler.serveUnreadCountSocket(ctx, userID, conversationID)
+}
+
 func (handler *Handler) requireDirectConversationParticipant(
 	ctx *gin.Context,
 ) (userID, conversationID int64, ok bool) {

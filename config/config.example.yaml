@@ -1,6 +1,7 @@
 server:
   host: 0.0.0.0
   port: 8080
+  frontend_origin: http://localhost:3000
 
 database:
   host: postgres

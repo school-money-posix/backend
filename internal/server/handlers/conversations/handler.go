@@ -8,11 +8,13 @@ import (
 
 	"school-money-posix/backend/internal/database/conversation"
 	"school-money-posix/backend/internal/model"
+	"school-money-posix/backend/internal/pubsub"
 	"school-money-posix/backend/internal/server/handlers"
 	"school-money-posix/backend/internal/server/middleware"
 	"school-money-posix/backend/internal/storage"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
 	"gorm.io/gorm"
 )
 
@@ -52,10 +54,22 @@ type conversationRepository interface {
 type Handler struct {
 	repository conversationRepository
 	store      storage.Storage
+	pubSub     pubsub.PubSub
+	upgrader   websocket.Upgrader
 }
 
-func NewHandler(repository conversationRepository, store storage.Storage) *Handler {
-	return &Handler{repository: repository, store: store}
+func NewHandler(
+	repository conversationRepository,
+	store storage.Storage,
+	pubSub pubsub.PubSub,
+	frontendOrigin string,
+) *Handler {
+	return &Handler{
+		repository: repository,
+		store:      store,
+		pubSub:     pubSub,
+		upgrader:   newUpgrader(frontendOrigin),
+	}
 }
 
 func (handler *Handler) RegisterRoutes(router *gin.RouterGroup) {
@@ -64,6 +78,8 @@ func (handler *Handler) RegisterRoutes(router *gin.RouterGroup) {
 	classConversation.GET("/messages", handler.ListClassMessages)
 	classConversation.POST("/messages", handler.SendClassMessage)
 	classConversation.POST("/read", handler.MarkClassConversationRead)
+	classConversation.GET("/messages/socket", handler.OpenClassMessagesSocket)
+	classConversation.GET("/unread-count/socket", handler.OpenClassUnreadCountSocket)
 
 	directConversations := router.Group("/conversations")
 	directConversations.GET("", handler.ListDirectConversations)
@@ -73,6 +89,8 @@ func (handler *Handler) RegisterRoutes(router *gin.RouterGroup) {
 	directConversations.GET("/:id/messages", handler.ListDirectMessages)
 	directConversations.POST("/:id/messages", handler.SendDirectMessage)
 	directConversations.POST("/:id/read", handler.MarkDirectConversationRead)
+	directConversations.GET("/:id/messages/socket", handler.OpenDirectMessagesSocket)
+	directConversations.GET("/:id/unread-count/socket", handler.OpenDirectUnreadCountSocket)
 }
 
 // @Summary Class conversation details
@@ -150,6 +168,42 @@ func (handler *Handler) MarkClassConversationRead(ctx *gin.Context) {
 		return
 	}
 	handler.markConversationRead(ctx, userID, conversationID)
+}
+
+// @Summary Open the class conversation messages socket
+// @Description WebSocket that sends each new message of the conversation as a MessageResponse.
+// @Description The client keeps it open by sending anything at least every 90 seconds.
+// @Description A page whose origin is not the frontend's gets 403.
+// @Tags conversations
+// @Param id path int true "Class ID"
+// @Success 101
+// @Failure 401,404,500 {object} handlers.ErrorResponse
+// @Router /classes/{id}/conversation/messages/socket [get]
+func (handler *Handler) OpenClassMessagesSocket(ctx *gin.Context) {
+	userID, _, conversationID, ok := handler.requireClassConversationParticipant(ctx)
+	if !ok {
+		return
+	}
+	handler.serveMessagesSocket(ctx, userID, conversationID)
+}
+
+// @Summary Open the class conversation unread count socket
+// @Description WebSocket that sends the user's unread count of the conversation
+// @Description as an UnreadCountResponse: once when it opens, then after each message
+// @Description from someone else and each time the user marks the conversation as read.
+// @Description The client keeps it open by sending anything at least every 90 seconds.
+// @Description A page whose origin is not the frontend's gets 403.
+// @Tags conversations
+// @Param id path int true "Class ID"
+// @Success 101
+// @Failure 401,404,500 {object} handlers.ErrorResponse
+// @Router /classes/{id}/conversation/unread-count/socket [get]
+func (handler *Handler) OpenClassUnreadCountSocket(ctx *gin.Context) {
+	userID, _, conversationID, ok := handler.requireClassConversationParticipant(ctx)
+	if !ok {
+		return
+	}
+	handler.serveUnreadCountSocket(ctx, userID, conversationID)
 }
 
 func (handler *Handler) requireClassConversationParticipant(ctx *gin.Context) (

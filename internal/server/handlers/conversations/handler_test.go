@@ -6,11 +6,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"school-money-posix/backend/internal/database/conversation"
 	"school-money-posix/backend/internal/model"
+	"school-money-posix/backend/internal/pubsub"
+	"school-money-posix/backend/internal/pubsub/memory"
 	"school-money-posix/backend/internal/server/cookies"
 	"school-money-posix/backend/internal/server/middleware"
 	"school-money-posix/backend/internal/util"
@@ -20,12 +23,16 @@ import (
 )
 
 const (
-	treasurerID = int64(1)
-	parentID    = int64(2)
-	classID     = int64(5)
+	treasurerID    = int64(1)
+	parentID       = int64(2)
+	classID        = int64(5)
+	frontendOrigin = "http://localhost:3000"
 )
 
-var sentAt = time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+var (
+	sentAt     = time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	jwtManager = util.NewJWTManager([]byte("test-secret-of-at-least-32-bytes-long"), time.Minute)
+)
 
 type fakeConversationRepository struct {
 	err                    error
@@ -33,7 +40,8 @@ type fakeConversationRepository struct {
 	messages               []model.Message
 	cursor                 conversation.MessageCursor
 	readConversationIDs    []int64
-	unreadCount            int64
+	unreadCount            atomic.Int64
+	unreadCountRequests    atomic.Int64
 	directConversations    []conversation.DirectConversation
 	contacts               []conversation.Contact
 	contactIDs             map[int64]bool
@@ -109,12 +117,13 @@ func (repository *fakeConversationRepository) MarkConversationRead(
 func (repository *fakeConversationRepository) CountUnreadMessages(
 	context.Context, int64, int64,
 ) (int64, error) {
-	return repository.unreadCount, nil
+	repository.unreadCountRequests.Add(1)
+	return repository.unreadCount.Load(), nil
 }
 
 func TestGetClassConversation(t *testing.T) {
 	repository := newFakeConversationRepository()
-	repository.unreadCount = 3
+	repository.unreadCount.Store(3)
 	response := serve(t, repository, "GET", "/classes/5/conversation", "", parentID)
 	got := decode[ClassConversationResponse](t, response, http.StatusOK)
 	want := ClassConversationResponse{
@@ -281,25 +290,32 @@ func serve(
 	userID int64,
 ) *httptest.ResponseRecorder {
 	t.Helper()
-	gin.SetMode(gin.TestMode)
-	jwtManager := util.NewJWTManager([]byte("test-secret-of-at-least-32-bytes-long"), time.Minute)
-
-	router := gin.New()
-	protected := router.Group("/", middleware.Auth(jwtManager))
-	NewHandler(repository, nil).RegisterRoutes(protected)
-
+	router := newRouter(repository, memory.NewPubSub())
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	if userID != 0 {
-		token, err := jwtManager.Generate(userID, model.RoleUser)
-		if err != nil {
-			t.Fatalf("generate token: %v", err)
-		}
-		request.AddCookie(&http.Cookie{Name: cookies.AccessToken, Value: token})
+		request.AddCookie(accessTokenCookie(t, userID))
 	}
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 	return response
+}
+
+func newRouter(repository *fakeConversationRepository, pubSub pubsub.PubSub) *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	protected := router.Group("/", middleware.Auth(jwtManager))
+	NewHandler(repository, nil, pubSub, frontendOrigin).RegisterRoutes(protected)
+	return router
+}
+
+func accessTokenCookie(t *testing.T, userID int64) *http.Cookie {
+	t.Helper()
+	token, err := jwtManager.Generate(userID, model.RoleUser)
+	if err != nil {
+		t.Fatalf("generate token: %v", err)
+	}
+	return &http.Cookie{Name: cookies.AccessToken, Value: token}
 }
 
 func decode[T any](t *testing.T, response *httptest.ResponseRecorder, status int) T {

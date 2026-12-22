@@ -17,6 +17,7 @@ import (
 	"school-money-posix/backend/internal/database/fundraiser"
 	"school-money-posix/backend/internal/database/user"
 	"school-money-posix/backend/internal/database/wallet"
+	"school-money-posix/backend/internal/pubsub/memory"
 	adminHandlers "school-money-posix/backend/internal/server/handlers/admin"
 	"school-money-posix/backend/internal/server/handlers/auth"
 	"school-money-posix/backend/internal/server/handlers/children"
@@ -70,7 +71,12 @@ func Run(cfg *config.Config) error {
 	classesHandler := classes.NewHandler(classRepo, childRepo, store)
 	walletRepo := wallet.NewWalletRepository(db)
 	walletHandler := walletHandlers.NewHandler(walletRepo)
-	conversationsHandler := conversations.NewHandler(conversation.NewConversationRepository(db), store)
+	conversationsHandler := conversations.NewHandler(
+		conversation.NewConversationRepository(db),
+		store,
+		memory.NewPubSub(),
+		cfg.Server.FrontendOrigin,
+	)
 	fundraiserRepo := fundraiser.NewFundraiserRepository(db)
 	fundraisersHandler := fundraisers.NewHandler(fundraiserRepo, classRepo, store)
 	adminHandler := adminHandlers.NewHandler(adminRepo, store)
