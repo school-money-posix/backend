@@ -234,3 +234,75 @@ func TestClosingTheSocketUnsubscribes(t *testing.T) {
 	connection.Close()
 	test.waitForUnsubscribe(t, directConversationID)
 }
+
+type failingPubSub struct {
+	*memory.PubSub
+}
+
+func (failingPubSub) Publish(context.Context, int64, pubsub.Event) error {
+	return errors.New("publish failed")
+}
+
+func (test socketTest) post(t *testing.T, path, body string, userID int64) {
+	t.Helper()
+	request, err := http.NewRequestWithContext(
+		t.Context(), http.MethodPost, test.server.URL+path, strings.NewReader(body),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.AddCookie(accessTokenCookie(t, userID))
+	response, err := test.server.Client().Do(request)
+	if err != nil {
+		t.Fatalf("POST %s: %v", path, err)
+	}
+	response.Body.Close()
+	if response.StatusCode >= http.StatusBadRequest {
+		t.Fatalf("POST %s: status = %d", path, response.StatusCode)
+	}
+}
+
+func TestSentMessageReachesTheMessagesSocket(t *testing.T) {
+	test := newSocketTest(t)
+	connection := test.open(t, "/classes/5/conversation/messages/socket", treasurerID)
+
+	test.post(t, "/classes/5/conversation/messages", `{"body":" See you at 8 "}`, parentID)
+
+	got := receive[MessageResponse](t, connection)
+	if got.Body != "See you at 8" || got.Sender.ID != parentID || got.Mine {
+		t.Fatalf("got %+v, want the parent's trimmed message, not mine", got)
+	}
+}
+
+func TestUnreadCountSocketFollowsMessagesAndReading(t *testing.T) {
+	test := newSocketTest(t)
+	test.repository.unreadCount.Store(1)
+	connection := test.open(t, "/classes/5/conversation/unread-count/socket", parentID)
+	if got := receive[UnreadCountResponse](t, connection); got.UnreadCount != 1 {
+		t.Fatalf("unread count on open = %d, want 1", got.UnreadCount)
+	}
+
+	test.repository.unreadCount.Store(2)
+	test.post(t, "/classes/5/conversation/messages", `{"body":"Trip on Friday"}`, treasurerID)
+	if got := receive[UnreadCountResponse](t, connection); got.UnreadCount != 2 {
+		t.Fatalf("unread count after the treasurer's message = %d, want 2", got.UnreadCount)
+	}
+
+	test.repository.unreadCount.Store(0)
+	test.post(t, "/classes/5/conversation/read", "", parentID)
+	if got := receive[UnreadCountResponse](t, connection); got.UnreadCount != 0 {
+		t.Fatalf("unread count after reading = %d, want 0", got.UnreadCount)
+	}
+}
+
+func TestMessageIsSentEvenIfPublishingFails(t *testing.T) {
+	repository := newFakeConversationRepository()
+	router := newRouter(repository, failingPubSub{PubSub: memory.NewPubSub()})
+	body := `{"body":"hello"}`
+	response := serveRouter(t, router, "POST", "/classes/5/conversation/messages", body, parentID)
+	if response.Code != http.StatusCreated || len(repository.messages) != 1 {
+		t.Fatalf("status = %d, stored %+v, want 201 and the message stored",
+			response.Code, repository.messages)
+	}
+}

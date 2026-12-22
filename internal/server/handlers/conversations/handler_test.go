@@ -290,7 +290,13 @@ func serve(
 	userID int64,
 ) *httptest.ResponseRecorder {
 	t.Helper()
-	router := newRouter(repository, memory.NewPubSub())
+	return serveRouter(t, newRouter(repository, memory.NewPubSub()), method, path, body, userID)
+}
+
+func serveRouter(
+	t *testing.T, router *gin.Engine, method, path, body string, userID int64,
+) *httptest.ResponseRecorder {
+	t.Helper()
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	if userID != 0 {

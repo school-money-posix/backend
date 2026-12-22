@@ -1,10 +1,12 @@
 package conversations
 
 import (
+	"log/slog"
 	"net/http"
 	"strconv"
 
 	"school-money-posix/backend/internal/database/conversation"
+	"school-money-posix/backend/internal/pubsub"
 	"school-money-posix/backend/internal/server/handlers"
 
 	"github.com/gin-gonic/gin"
@@ -75,6 +77,8 @@ func (handler *Handler) sendMessage(ctx *gin.Context, userID, conversationID int
 		handlers.InternalError(ctx, "send message", err)
 		return
 	}
+	event := pubsub.Event{Kind: pubsub.EventKindMessageSent, Message: message}
+	handler.publish(ctx, conversationID, event)
 	ctx.JSON(http.StatusCreated, newMessageResponse(message, userID, handler.store))
 }
 
@@ -84,5 +88,16 @@ func (handler *Handler) markConversationRead(ctx *gin.Context, userID, conversat
 		handlers.InternalError(ctx, "mark conversation read", err)
 		return
 	}
+	event := pubsub.Event{Kind: pubsub.EventKindConversationRead, ReaderID: userID}
+	handler.publish(ctx, conversationID, event)
 	ctx.Status(http.StatusNoContent)
+}
+
+func (handler *Handler) publish(ctx *gin.Context, conversationID int64, event pubsub.Event) {
+	err := handler.pubSub.Publish(ctx.Request.Context(), conversationID, event)
+	if err != nil {
+		slog.ErrorContext(
+			ctx.Request.Context(), "publish conversation event", "kind", event.Kind, "error", err,
+		)
+	}
 }
