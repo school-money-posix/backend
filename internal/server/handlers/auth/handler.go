@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -22,17 +23,23 @@ import (
 
 const basePath = "/auth"
 
+type blockChecker interface {
+	IsBlocked(ctx context.Context, userID int64) (bool, error)
+}
+
 type Handler struct {
 	users         user.UserRepository
+	blocks        blockChecker
 	store         storage.Storage
 	refreshTokens token.RefreshTokenRepository
 	accessTokens  *util.JWTManager
 	cfg           config.AuthConfig
 }
 
-func NewHandler(users user.UserRepository, store storage.Storage, refreshTokens token.RefreshTokenRepository, accessTokens *util.JWTManager, cfg config.AuthConfig) *Handler {
+func NewHandler(users user.UserRepository, blocks blockChecker, store storage.Storage, refreshTokens token.RefreshTokenRepository, accessTokens *util.JWTManager, cfg config.AuthConfig) *Handler {
 	return &Handler{
 		users:         users,
+		blocks:        blocks,
 		store:         store,
 		refreshTokens: refreshTokens,
 		accessTokens:  accessTokens,
@@ -97,6 +104,7 @@ func (h *Handler) Signup(ctx *gin.Context) {
 // @Param body body LoginRequest true "login payload"
 // @Success 200 {object} users.UserResponse
 // @Failure 400,401,500 {object} handlers.ErrorResponse
+// @Failure 403 {object} handlers.ErrorResponse "account is blocked"
 // @Router /auth/login [post]
 func (h *Handler) Login(ctx *gin.Context) {
 	var req LoginRequest
@@ -124,6 +132,9 @@ func (h *Handler) Login(ctx *gin.Context) {
 		handlers.Error(ctx, http.StatusUnauthorized, "invalid email or password")
 		return
 	}
+	if h.rejectBlocked(ctx, u.ID) {
+		return
+	}
 
 	if err := h.startSession(ctx, u); err != nil {
 		handlers.InternalError(ctx, "start session", err)
@@ -136,6 +147,7 @@ func (h *Handler) Login(ctx *gin.Context) {
 // @Tags auth
 // @Success 204
 // @Failure 401,500 {object} handlers.ErrorResponse
+// @Failure 403 {object} handlers.ErrorResponse "account is blocked"
 // @Router /auth/refresh [post]
 func (h *Handler) Refresh(ctx *gin.Context) {
 	refreshToken, err := ctx.Cookie(cookies.RefreshToken)
@@ -165,6 +177,9 @@ func (h *Handler) Refresh(ctx *gin.Context) {
 		handlers.InternalError(ctx, "get user", err)
 		return
 	}
+	if h.rejectBlocked(ctx, u.ID) {
+		return
+	}
 
 	if err := h.startSession(ctx, u); err != nil {
 		handlers.InternalError(ctx, "start session", err)
@@ -188,6 +203,20 @@ func (h *Handler) Logout(ctx *gin.Context) {
 
 	h.clearAuthCookies(ctx)
 	ctx.Status(http.StatusNoContent)
+}
+
+// rejectBlocked answers 403 and ends the session's cookies if an admin has blocked the user.
+func (h *Handler) rejectBlocked(ctx *gin.Context, userID int64) bool {
+	blocked, err := h.blocks.IsBlocked(ctx.Request.Context(), userID)
+	if err != nil {
+		handlers.InternalError(ctx, "check if user is blocked", err)
+		return true
+	}
+	if blocked {
+		h.clearAuthCookies(ctx)
+		handlers.Error(ctx, http.StatusForbidden, handlers.AccountBlockedMessage)
+	}
+	return blocked
 }
 
 func (h *Handler) startSession(ctx *gin.Context, u *model.User) error {
