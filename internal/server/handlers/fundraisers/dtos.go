@@ -189,3 +189,17 @@ func NewPayResponse(r *fundraiser.PayResult, store storage.Storage) PayResponse 
 		Status:          paymentStatus(r.PaidAmount, r.Fundraiser.AmountPerChild),
 	}
 }
+
+type WithdrawResponse struct {
+	PaymentResponse
+	PaidAmount int64         `json:"paidAmount" example:"1000"`
+	Status     PaymentStatus `json:"status" enums:"unpaid,partial,paid"`
+}
+
+func NewWithdrawResponse(withdrawal *fundraiser.WithdrawResult, store storage.Storage) WithdrawResponse {
+	return WithdrawResponse{
+		PaymentResponse: NewPaymentResponse(&withdrawal.Payment, store),
+		PaidAmount:      withdrawal.PaidAmount,
+		Status:          paymentStatus(withdrawal.PaidAmount, withdrawal.Fundraiser.AmountPerChild),
+	}
+}

@@ -29,6 +29,7 @@ type fundraiserStore interface {
 	SetLogoID(ctx context.Context, id int64, logoID *string) (*string, error)
 	Pay(ctx context.Context, params fundraiser.PayParams) (*fundraiser.PayResult, error)
 	ListPayments(ctx context.Context, id int64) ([]fundraiser.Payment, error)
+	Withdraw(ctx context.Context, params fundraiser.WithdrawParams) (*fundraiser.WithdrawResult, error)
 }
 
 type classStore interface {
@@ -60,6 +61,7 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g.DELETE("/:id/logo", h.DeleteLogo)
 	g.GET("/:id/payments", h.ListPayments)
 	g.POST("/:id/payments", h.Pay)
+	g.POST("/:id/children/:childId/withdraw", h.Withdraw)
 }
 
 // @Tags fundraisers
@@ -304,6 +306,50 @@ func (h *Handler) ListPayments(ctx *gin.Context) {
 		resp = append(resp, NewPaymentResponse(&list[i], h.logos.Store))
 	}
 	ctx.JSON(http.StatusOK, resp)
+}
+
+// @Tags fundraisers
+// @Param id path int true "fundraiser id"
+// @Param childId path int true "child the current user paid for"
+// @Success 201 {object} WithdrawResponse "everything the current user still has paid for the child, given back to their wallet; what other parents paid stays"
+// @Failure 401,404,500 {object} handlers.ErrorResponse
+// @Failure 409 {object} handlers.ErrorResponse "nothing to withdraw for the child"
+// @Failure 422 {object} handlers.ErrorResponse "not enough money in the fundraiser account"
+// @Router /fundraisers/{id}/children/{childId}/withdraw [post]
+func (h *Handler) Withdraw(ctx *gin.Context) {
+	fundraiserOfUser, userID, ok := h.fundraiserOfCurrentUser(ctx)
+	if !ok {
+		return
+	}
+	childID, err := strconv.ParseInt(ctx.Param("childId"), 10, 64)
+	if err != nil {
+		handlers.Error(ctx, http.StatusNotFound, "child not found")
+		return
+	}
+
+	withdrawal, err := h.fundraisers.Withdraw(ctx.Request.Context(), fundraiser.WithdrawParams{
+		FundraiserID: fundraiserOfUser.ID,
+		ChildID:      childID,
+		PaidByID:     userID,
+	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		fundraiserNotFound(ctx)
+		return
+	}
+	if errors.Is(err, fundraiser.ErrNothingToWithdraw) {
+		handlers.Error(ctx, http.StatusConflict, err.Error())
+		return
+	}
+	if errors.Is(err, ledger.ErrInsufficientFunds) {
+		handlers.Error(ctx, http.StatusUnprocessableEntity, "not enough money in the fundraiser account")
+		return
+	}
+	if err != nil {
+		handlers.InternalError(ctx, "withdraw from fundraiser", err)
+		return
+	}
+
+	ctx.JSON(http.StatusCreated, NewWithdrawResponse(withdrawal, h.logos.Store))
 }
 
 func (h *Handler) swapLogo(fundraiserID int64) avatar.SwapFunc {
