@@ -11,17 +11,18 @@ import (
 	"school-money-posix/backend/internal/config"
 	"school-money-posix/backend/internal/database"
 	"school-money-posix/backend/internal/database/admin"
-	"school-money-posix/backend/internal/database/chat"
 	"school-money-posix/backend/internal/database/child"
 	"school-money-posix/backend/internal/database/class"
+	"school-money-posix/backend/internal/database/conversation"
 	"school-money-posix/backend/internal/database/fundraiser"
 	"school-money-posix/backend/internal/database/user"
 	"school-money-posix/backend/internal/database/wallet"
+	"school-money-posix/backend/internal/pubsub/memory"
 	adminHandlers "school-money-posix/backend/internal/server/handlers/admin"
 	"school-money-posix/backend/internal/server/handlers/auth"
-	chatHandlers "school-money-posix/backend/internal/server/handlers/chat"
 	"school-money-posix/backend/internal/server/handlers/children"
 	"school-money-posix/backend/internal/server/handlers/classes"
+	"school-money-posix/backend/internal/server/handlers/conversations"
 	"school-money-posix/backend/internal/server/handlers/fundraisers"
 	"school-money-posix/backend/internal/server/handlers/users"
 	walletHandlers "school-money-posix/backend/internal/server/handlers/wallet"
@@ -70,7 +71,12 @@ func Run(cfg *config.Config) error {
 	classesHandler := classes.NewHandler(classRepo, childRepo, store)
 	walletRepo := wallet.NewWalletRepository(db)
 	walletHandler := walletHandlers.NewHandler(walletRepo)
-	chatHandler := chatHandlers.NewHandler(chat.NewChatRepository(db), store)
+	conversationsHandler := conversations.NewHandler(
+		conversation.NewConversationRepository(db),
+		store,
+		memory.NewPubSub(),
+		cfg.Server.FrontendOrigin,
+	)
 	fundraiserRepo := fundraiser.NewFundraiserRepository(db)
 	fundraisersHandler := fundraisers.NewHandler(fundraiserRepo, classRepo, store)
 	adminHandler := adminHandlers.NewHandler(adminRepo, store)
@@ -93,7 +99,7 @@ func Run(cfg *config.Config) error {
 	childrenHandler.RegisterRoutes(protected)
 	classesHandler.RegisterRoutes(protected)
 	walletHandler.RegisterRoutes(protected)
-	chatHandler.RegisterRoutes(protected)
+	conversationsHandler.RegisterRoutes(protected)
 	fundraisersHandler.RegisterRoutes(protected)
 	adminHandler.RegisterRoutes(protected)
 

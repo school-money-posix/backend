@@ -23,8 +23,9 @@ type Config struct {
 }
 
 type ServerConfig struct {
-	Host string `yaml:"host"`
-	Port int    `yaml:"port"`
+	Host           string `yaml:"host"`
+	Port           int    `yaml:"port"`
+	FrontendOrigin string `yaml:"frontend_origin"`
 }
 
 type DatabaseConfig struct {

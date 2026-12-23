@@ -9,8 +9,6 @@ const (
 	ConversationKindDirect ConversationKind = "direct"
 )
 
-// A class conversation is the group chat of one class. A direct conversation is private between two users;
-// the user with the lower ID is stored in UserLowID so a pair of users has exactly one conversation.
 type Conversation struct {
 	ID         int64            `gorm:"primaryKey"`
 	Kind       ConversationKind `gorm:"type:varchar(16);not null;check:chk_conversations_kind_matches_columns,(kind = 'class' AND class_id IS NOT NULL AND user_low_id IS NULL AND user_high_id IS NULL) OR (kind = 'direct' AND class_id IS NULL AND user_low_id IS NOT NULL AND user_high_id IS NOT NULL AND user_low_id < user_high_id)"`
@@ -33,7 +31,6 @@ type Message struct {
 	CreatedAt      time.Time    `gorm:"not null"`
 }
 
-// ConversationRead remembers the last message a user has seen in a conversation.
 type ConversationRead struct {
 	ConversationID    int64 `gorm:"primaryKey;autoIncrement:false;constraint:OnDelete:CASCADE"`
 	UserID            int64 `gorm:"primaryKey;autoIncrement:false;constraint:OnDelete:CASCADE"`
