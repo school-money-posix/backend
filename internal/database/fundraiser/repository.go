@@ -14,6 +14,7 @@ var (
 	ErrAlreadyPaid          = errors.New("child has already paid the whole amount")
 	ErrOverpayment          = errors.New("amount is more than the child still has to pay")
 	ErrNothingToWithdraw    = errors.New("nothing to withdraw for the child")
+	ErrMoneyPaidOut         = errors.New("cannot withdraw while money is paid out of the fundraiser")
 	ErrReturnExceedsPaidOut = errors.New("cannot return more than was paid out")
 	ErrClosed               = errors.New("fundraiser is closed")
 )
@@ -39,6 +40,7 @@ type FundraiserRepository interface {
 type Child struct {
 	model.Child
 	PaidAmount int64
+	HasLeft    bool
 }
 
 type PayParams struct {

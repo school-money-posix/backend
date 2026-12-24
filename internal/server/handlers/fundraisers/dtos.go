@@ -132,6 +132,7 @@ type ChildResponse struct {
 	PersonResponse
 	PaidAmount int64         `json:"paidAmount" example:"3500"`
 	Status     PaymentStatus `json:"status" enums:"unpaid,partial,paid"`
+	HasLeft    bool          `json:"hasLeft"`
 }
 
 type FundraiserDetailsResponse struct {
@@ -150,6 +151,7 @@ func NewFundraiserDetailsResponse(f *model.Fundraiser, children []fundraiser.Chi
 			PersonResponse: newChildResponse(&c.Child, store),
 			PaidAmount:     c.PaidAmount,
 			Status:         paymentStatus(c.PaidAmount, f.AmountPerChild),
+			HasLeft:        c.HasLeft,
 		})
 	}
 	return resp

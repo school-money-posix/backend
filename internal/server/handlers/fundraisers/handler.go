@@ -330,8 +330,7 @@ func (h *Handler) ListPayments(ctx *gin.Context) {
 // @Param childId path int true "child the current user paid for"
 // @Success 201 {object} WithdrawResponse "everything the current user still has paid for the child, given back to their wallet; what other parents paid stays"
 // @Failure 401,404,500 {object} handlers.ErrorResponse
-// @Failure 409 {object} handlers.ErrorResponse "nothing to withdraw for the child, or the fundraiser is closed"
-// @Failure 422 {object} handlers.ErrorResponse "not enough money in the fundraiser account"
+// @Failure 409 {object} handlers.ErrorResponse "nothing to withdraw for the child, money is paid out of the fundraiser, or it is closed"
 // @Router /fundraisers/{id}/children/{childId}/withdraw [post]
 func (h *Handler) Withdraw(ctx *gin.Context) {
 	fundraiserOfUser, userID, ok := h.fundraiserOfCurrentUser(ctx)
@@ -353,12 +352,8 @@ func (h *Handler) Withdraw(ctx *gin.Context) {
 		fundraiserNotFound(ctx)
 		return
 	}
-	if errors.Is(err, fundraiser.ErrNothingToWithdraw) || errors.Is(err, fundraiser.ErrClosed) {
+	if errors.Is(err, fundraiser.ErrNothingToWithdraw) || errors.Is(err, fundraiser.ErrMoneyPaidOut) || errors.Is(err, fundraiser.ErrClosed) {
 		handlers.Error(ctx, http.StatusConflict, err.Error())
-		return
-	}
-	if errors.Is(err, ledger.ErrInsufficientFunds) {
-		handlers.Error(ctx, http.StatusUnprocessableEntity, fundraiserAccountShortMessage)
 		return
 	}
 	if err != nil {

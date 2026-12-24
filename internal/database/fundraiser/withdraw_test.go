@@ -8,7 +8,6 @@ import (
 	"school-money-posix/backend/internal/database/class"
 	"school-money-posix/backend/internal/database/dbtest"
 	"school-money-posix/backend/internal/database/fundraiser"
-	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/model"
 
 	"gorm.io/gorm"
@@ -219,18 +218,19 @@ func TestWithdrawWhenTheParentHasNothingLeft(t *testing.T) {
 func TestWithdrawWaitsForPaidOutMoneyToComeBack(t *testing.T) {
 	setup := setUpWithdrawal(t)
 	setup.pay(t, setup.parent, 4500)
-	setup.payOut(t, 4000)
+	setup.payFor(t, setup.otherChildID, setup.otherParent, 2000)
+	setup.payOut(t, 2000)
 
 	_, err := setup.withdraw(t, setup.parent)
 
-	if !errors.Is(err, ledger.ErrInsufficientFunds) {
-		t.Fatalf("Withdraw error = %v, want %v", err, ledger.ErrInsufficientFunds)
+	if !errors.Is(err, fundraiser.ErrMoneyPaidOut) {
+		t.Fatalf("Withdraw error = %v, want %v", err, fundraiser.ErrMoneyPaidOut)
 	}
 	setup.assertWallet(t, setup.parent, walletBalance-4500)
-	setup.assertFundraiserAccount(t, 500)
-	setup.assertPaymentRows(t, 1)
+	setup.assertFundraiserAccount(t, 4500)
+	setup.assertPaymentRows(t, 2)
 
-	setup.returnMoney(t, 4000)
+	setup.returnMoney(t, 2000)
 
 	withdrawal := setup.mustWithdraw(t, setup.parent)
 
@@ -238,8 +238,7 @@ func TestWithdrawWaitsForPaidOutMoneyToComeBack(t *testing.T) {
 		t.Fatalf("withdrawn amount after the money came back = %d, want -4500", withdrawal.Amount)
 	}
 	setup.assertWallet(t, setup.parent, walletBalance)
-	setup.assertWallet(t, setup.treasurer, walletBalance)
-	setup.assertFundraiserAccount(t, 0)
+	setup.assertFundraiserAccount(t, 2000)
 }
 
 func TestWithdrawFromMissingFundraiser(t *testing.T) {

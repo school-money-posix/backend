@@ -5,7 +5,6 @@ import (
 	"sync"
 	"testing"
 
-	"school-money-posix/backend/internal/database/class"
 	"school-money-posix/backend/internal/database/fundraiser"
 	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/model"
@@ -42,7 +41,7 @@ func (setup withdrawalSetup) returnMoney(t *testing.T, amount int64) *model.Fund
 
 func (setup withdrawalSetup) assertTotals(t *testing.T, collected, paidOut, balance int64) {
 	t.Helper()
-	trip, err := setup.repo.GetForUser(t.Context(), setup.trip.ID, setup.parent.ID)
+	trip, err := setup.repo.GetForUser(t.Context(), setup.trip.ID, setup.treasurer.ID)
 	if err != nil {
 		t.Fatalf("GetForUser: %v", err)
 	}
@@ -227,26 +226,4 @@ func TestConcurrentReturnsPutTheMoneyBackOnce(t *testing.T) {
 	}
 	setup.assertWallet(t, setup.treasurer, walletBalance)
 	setup.assertTotals(t, 4500, 0, 4500)
-}
-
-func TestRemovingChildWaitsForPaidOutMoneyToComeBack(t *testing.T) {
-	setup := setUpWithdrawal(t)
-	setup.pay(t, setup.parent, 4500)
-	setup.payOut(t, 4000)
-
-	err := class.NewClassRepository(setup.db).RemoveChild(t.Context(), setup.trip.ClassID, setup.childID)
-
-	if !errors.Is(err, ledger.ErrInsufficientFunds) {
-		t.Fatalf("RemoveChild error = %v, want %v", err, ledger.ErrInsufficientFunds)
-	}
-	if members := count(t, setup.db, "class_memberships"); members != 2 {
-		t.Fatalf("class_memberships = %d, want both children still in the class", members)
-	}
-	setup.assertTotals(t, 4500, 4000, 500)
-
-	setup.returnMoney(t, 4000)
-	setup.removeChildFromClass(t)
-
-	setup.assertWallet(t, setup.parent, walletBalance)
-	setup.assertFundraiserAccount(t, 0)
 }

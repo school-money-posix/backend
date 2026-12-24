@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/model"
 	"school-money-posix/backend/internal/server/cookies"
 	"school-money-posix/backend/internal/server/middleware"
@@ -642,7 +641,6 @@ func TestRemoveChildRejected(t *testing.T) {
 		"missing child":              {"/1/children/11", piotr.ID, nil, http.StatusNotFound},
 		"class id not a number":      {"/abc/children/10", anna.ID, nil, http.StatusNotFound},
 		"child id not a number":      {"/1/children/abc", piotr.ID, nil, http.StatusNotFound},
-		"payments are paid out":      {"/1/children/10", anna.ID, ledger.ErrInsufficientFunds, http.StatusUnprocessableEntity},
 		"store fails":                {"/1/children/10", anna.ID, errors.New("db down"), http.StatusInternalServerError},
 		"unauthorized":               {"/1/children/10", 0, nil, http.StatusUnauthorized},
 	}

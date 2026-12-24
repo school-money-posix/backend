@@ -14,16 +14,25 @@ import (
 
 const (
 	withTotals = `fundraisers.*,
-		(SELECT count(*) FROM class_memberships WHERE class_id = fundraisers.class_id AND joined_at IS NOT NULL) AS children_count,
+		(SELECT count(*) FROM (
+			SELECT child_id FROM class_memberships WHERE class_id = fundraisers.class_id AND joined_at IS NOT NULL
+			UNION
+			SELECT child_id FROM fundraiser_payments WHERE fundraiser_id = fundraisers.id GROUP BY child_id HAVING sum(amount) > 0
+		) AS children_of_fundraiser) AS children_count,
 		(SELECT coalesce(sum(amount), 0) FROM fundraiser_payments WHERE fundraiser_id = fundraisers.id) AS collected_amount,
 		(SELECT coalesce(sum(amount), 0) FROM fundraiser_payouts WHERE fundraiser_id = fundraisers.id) AS paid_out_amount`
 
 	visibleTo = `fundraisers.class_id IN (SELECT id FROM classes WHERE treasurer_id = @user OR id IN (
 		SELECT class_id FROM class_memberships WHERE joined_at IS NOT NULL AND child_id IN (SELECT child_id FROM child_parents WHERE user_id = @user)))`
 
-	activeChildOf = `id IN (SELECT child_id FROM class_memberships WHERE joined_at IS NOT NULL AND class_id = (SELECT class_id FROM fundraisers WHERE id = ?))`
+	activeMembershipOf = `joined_at IS NOT NULL AND class_id = (SELECT class_id FROM fundraisers WHERE id = ?)`
 
-	childPaymentsInClass = `child_id = ? AND fundraiser_id IN (SELECT id FROM fundraisers WHERE class_id = ?)`
+	activeChildOf = `id IN (SELECT child_id FROM class_memberships WHERE ` + activeMembershipOf + `)`
+
+	paidChildOf = `id IN (SELECT child_id FROM fundraiser_payments WHERE fundraiser_id = ? GROUP BY child_id HAVING sum(amount) > 0)`
+
+	refundablePayments = `child_id = ? AND fundraiser_id IN (SELECT id FROM fundraisers WHERE class_id = ? AND closed_at IS NULL
+		AND (SELECT coalesce(sum(amount), 0) FROM fundraiser_payouts WHERE fundraiser_id = fundraisers.id) = 0)`
 )
 
 func (repo *fundraiserRepository) Create(ctx context.Context, f model.Fundraiser) (*model.Fundraiser, error) {
@@ -100,7 +109,12 @@ func (repo *fundraiserRepository) Update(ctx context.Context, id int64, details 
 
 func (repo *fundraiserRepository) ListChildren(ctx context.Context, id int64) ([]Child, error) {
 	children, err := gorm.G[model.Child](repo.db).
+		Preload("Membership", func(db gorm.PreloadBuilder) error {
+			db.Where(activeMembershipOf, id)
+			return nil
+		}).
 		Where(activeChildOf, id).
+		Or(paidChildOf, id).
 		Order("last_name, first_name, id").
 		Find(ctx)
 	if err != nil {
@@ -128,7 +142,11 @@ func (repo *fundraiserRepository) ListChildren(ctx context.Context, id int64) ([
 
 	list := make([]Child, 0, len(children))
 	for _, c := range children {
-		list = append(list, Child{Child: c, PaidAmount: paidByChild[c.ID]})
+		list = append(list, Child{
+			Child:      c,
+			PaidAmount: paidByChild[c.ID],
+			HasLeft:    c.Membership == nil,
+		})
 	}
 	return list, nil
 }
@@ -267,6 +285,13 @@ func (repo *fundraiserRepository) Withdraw(ctx context.Context, params WithdrawP
 		if err != nil {
 			return err
 		}
+		paidOut, err := paidOutOf(tx, fundraiser.ID)
+		if err != nil {
+			return err
+		}
+		if paidOut > 0 {
+			return ErrMoneyPaidOut
+		}
 		payer, err := gorm.G[model.User](tx).
 			Where("id = ?", params.PaidByID).
 			First(ctx)
@@ -344,7 +369,7 @@ func RefundRemovedChild(ctx context.Context, tx *gorm.DB, classID, childID int64
 	if err != nil {
 		return err
 	}
-	payments, err := findPayments(ctx, tx, childPaymentsInClass, childID, classID)
+	payments, err := findPayments(ctx, tx, refundablePayments, childID, classID)
 	if err != nil {
 		return err
 	}

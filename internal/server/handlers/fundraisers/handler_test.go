@@ -380,7 +380,7 @@ func TestGetFundraiserWithPaymentsOfChildren(t *testing.T) {
 	fundraisers.children = []fundraiser.Child{
 		{Child: model.Child{ID: 11, FirstName: "Ola", LastName: "Kowalska"}, PaidAmount: 3500},
 		{Child: model.Child{ID: 12, FirstName: "Jan", LastName: "Nowak"}, PaidAmount: 0},
-		{Child: model.Child{ID: 13, FirstName: "Zuza", LastName: "Wójcik", AvatarID: &childAvatar}, PaidAmount: 4500},
+		{Child: model.Child{ID: 13, FirstName: "Zuza", LastName: "Wójcik", AvatarID: &childAvatar}, PaidAmount: 4500, HasLeft: true},
 	}
 
 	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodGet, fundraisersPath+"/1", "", parentID), http.StatusOK)
@@ -389,9 +389,9 @@ func TestGetFundraiserWithPaymentsOfChildren(t *testing.T) {
 	want["logoUrl"] = testStorageURL + "avatars/logo"
 	want["childrenCount"], want["targetAmount"], want["collectedAmount"], want["balance"] = 3.0, 13500.0, 8000.0, 6000.0
 	want["children"] = []any{
-		map[string]any{"id": 11.0, "firstName": "Ola", "lastName": "Kowalska", "avatarUrl": nil, "paidAmount": 3500.0, "status": "partial"},
-		map[string]any{"id": 12.0, "firstName": "Jan", "lastName": "Nowak", "avatarUrl": nil, "paidAmount": 0.0, "status": "unpaid"},
-		map[string]any{"id": 13.0, "firstName": "Zuza", "lastName": "Wójcik", "avatarUrl": testStorageURL + "avatars/" + childAvatar, "paidAmount": 4500.0, "status": "paid"},
+		map[string]any{"id": 11.0, "firstName": "Ola", "lastName": "Kowalska", "avatarUrl": nil, "paidAmount": 3500.0, "status": "partial", "hasLeft": false},
+		map[string]any{"id": 12.0, "firstName": "Jan", "lastName": "Nowak", "avatarUrl": nil, "paidAmount": 0.0, "status": "unpaid", "hasLeft": false},
+		map[string]any{"id": 13.0, "firstName": "Zuza", "lastName": "Wójcik", "avatarUrl": testStorageURL + "avatars/" + childAvatar, "paidAmount": 4500.0, "status": "paid", "hasLeft": true},
 	}
 	assertJSON(t, got, want)
 }
@@ -818,14 +818,14 @@ func TestWithdrawRejected(t *testing.T) {
 		status      int
 		message     string
 	}{
-		"nothing to withdraw":      {withdrawPath, parentID, fundraiser.ErrNothingToWithdraw, http.StatusConflict, "nothing to withdraw for the child"},
-		"fundraiser account short": {withdrawPath, parentID, ledger.ErrInsufficientFunds, http.StatusUnprocessableEntity, "not enough money in the fundraiser account"},
-		"deleted meanwhile":        {withdrawPath, parentID, gorm.ErrRecordNotFound, http.StatusNotFound, "fundraiser not found"},
-		"database down":            {withdrawPath, parentID, errors.New("database is down"), http.StatusInternalServerError, "internal server error"},
-		"invalid child id":         {fundraisersPath + "/1/children/abc/withdraw", parentID, nil, http.StatusNotFound, "child not found"},
-		"not a member":             {withdrawPath, outsiderID, nil, http.StatusNotFound, "fundraiser not found"},
-		"missing fundraiser":       {fundraisersPath + "/99/children/11/withdraw", parentID, nil, http.StatusNotFound, "fundraiser not found"},
-		"unauthorized":             {withdrawPath, 0, nil, http.StatusUnauthorized, ""},
+		"nothing to withdraw": {withdrawPath, parentID, fundraiser.ErrNothingToWithdraw, http.StatusConflict, "nothing to withdraw for the child"},
+		"money paid out":      {withdrawPath, parentID, fundraiser.ErrMoneyPaidOut, http.StatusConflict, "cannot withdraw while money is paid out of the fundraiser"},
+		"deleted meanwhile":   {withdrawPath, parentID, gorm.ErrRecordNotFound, http.StatusNotFound, "fundraiser not found"},
+		"database down":       {withdrawPath, parentID, errors.New("database is down"), http.StatusInternalServerError, "internal server error"},
+		"invalid child id":    {fundraisersPath + "/1/children/abc/withdraw", parentID, nil, http.StatusNotFound, "child not found"},
+		"not a member":        {withdrawPath, outsiderID, nil, http.StatusNotFound, "fundraiser not found"},
+		"missing fundraiser":  {fundraisersPath + "/99/children/11/withdraw", parentID, nil, http.StatusNotFound, "fundraiser not found"},
+		"unauthorized":        {withdrawPath, 0, nil, http.StatusUnauthorized, ""},
 	}
 
 	for name, test := range tests {
