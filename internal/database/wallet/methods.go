@@ -27,20 +27,23 @@ func (r *walletRepository) Deposit(ctx context.Context, userID, amount int64, ti
 	return ledger.New(r.db).Deposit(ctx, accountID, amount, title, ledger.WithDetails(details))
 }
 
-func (r *walletRepository) WithdrawToPayoutAccount(ctx context.Context, userID, amount int64, title string) (*model.Transfer, error) {
-	u, err := gorm.G[model.User](r.db).Where("id = ?", userID).First(ctx)
+func (r *walletRepository) TransferToExternalAccount(ctx context.Context, userID, amount int64, title string) (*model.Transfer, error) {
+	user, err := gorm.G[model.User](r.db).
+		Where("id = ?", userID).
+		First(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if u.PayoutIBAN == nil {
-		return nil, ErrNoPayoutAccount
+	if user.ExternalIBAN == nil {
+		return nil, ErrNoExternalAccount
 	}
 
 	accountID, err := r.accountID(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	return ledger.New(r.db).Withdraw(ctx, accountID, amount, title, ledger.WithDetails(util.MaskIBAN(*u.PayoutIBAN)))
+	maskedIBAN := util.MaskIBAN(*user.ExternalIBAN)
+	return ledger.New(r.db).Withdraw(ctx, accountID, amount, title, ledger.WithDetails(maskedIBAN))
 }
 
 func (r *walletRepository) ListTransactions(ctx context.Context, userID int64, direction ledger.Direction, limit, offset int) (*Transactions, error) {

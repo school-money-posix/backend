@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"school-money-posix/backend/internal/database"
 	"school-money-posix/backend/internal/database/dbtest"
 	"school-money-posix/backend/internal/model"
 	"school-money-posix/backend/internal/util"
@@ -99,6 +100,48 @@ func TestTransferConstraints(t *testing.T) {
 				t.Fatalf("create transfer: got error %v, want %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestMigrateKeepsSavedExternalAccounts(t *testing.T) {
+	db := dbtest.DB(t)
+	iban := "PL61109010140000071219812874"
+	saved := model.User{Email: "ann@example.com", ExternalIBAN: &iban}
+	if err := gorm.G[model.User](db).Create(t.Context(), &saved); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	if err := db.Migrator().RenameColumn(&model.User{}, "external_iban", "payout_iban"); err != nil {
+		t.Fatalf("restore the old column: %v", err)
+	}
+
+	if err := database.Migrate(db); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	migrated, err := gorm.G[model.User](db).
+		Where("id = ?", saved.ID).
+		First(t.Context())
+	if err != nil {
+		t.Fatalf("get user: %v", err)
+	}
+	if migrated.ExternalIBAN == nil || *migrated.ExternalIBAN != iban {
+		t.Fatalf("external IBAN = %v, want %q", migrated.ExternalIBAN, iban)
+	}
+}
+
+func TestMigrateWithBothExternalAccountColumns(t *testing.T) {
+	db := dbtest.DB(t)
+	if err := db.Exec("ALTER TABLE users ADD COLUMN payout_iban varchar(28)").Error; err != nil {
+		t.Fatalf("add the old column: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := db.Migrator().DropColumn(&model.User{}, "payout_iban"); err != nil {
+			t.Errorf("drop the old column: %v", err)
+		}
+	})
+
+	if err := database.Migrate(db); err != nil {
+		t.Fatalf("Migrate: %v", err)
 	}
 }
 

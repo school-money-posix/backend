@@ -85,9 +85,11 @@ func (r *userRepository) UpdateProfile(ctx context.Context, id int64, params Upd
 	return &updated, nil
 }
 
-func (r *userRepository) SetPayoutIBAN(ctx context.Context, id int64, iban string) (*model.User, error) {
+func (r *userRepository) SetExternalIBAN(ctx context.Context, id int64, iban string) (*model.User, error) {
 	var updated model.User
-	err := gorm.G[model.User](r.db).Raw("UPDATE users SET payout_iban = ? WHERE id = ? RETURNING *", iban, id).Scan(ctx, &updated)
+	err := gorm.G[model.User](r.db).
+		Raw("UPDATE users SET external_iban = ? WHERE id = ? RETURNING *", iban, id).
+		Scan(ctx, &updated)
 	if err != nil {
 		return nil, err
 	}

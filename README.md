@@ -29,7 +29,7 @@ Login and signup set an `access_token` cookie (short-lived) and a `refresh_token
 
 `PUT /user/me/password` takes the current password and the new one. A new password has 8 to 72 characters and at most 72 bytes, which is bcrypt's limit and the same rule as at signup. A wrong current password returns `403`, not `401`, so the frontend doesn't mistake it for an expired token and refresh. Other sessions stay logged in after the change.
 
-`PUT /user/me/payout-account` saves the bank account that external transfers from the wallet go to. It takes a Polish IBAN, with or without spaces, and stores it without them. An IBAN of a SchoolMoney account (bank code `99900000`) is rejected. The account can be replaced but not removed; `payoutIban` in the user response is `null` until one is saved.
+`PUT /user/me/external-account` saves the external account: the bank account outside SchoolMoney that external transfers from the wallet go to. It takes a Polish IBAN, with or without spaces, and stores it without them. An IBAN of a SchoolMoney account (bank code `99900000`) is rejected. The account can be replaced but not removed; `externalIban` in the user response is `null` until one is saved.
 
 ### Classes
 
@@ -53,7 +53,7 @@ A child that is in a class can't be deleted (`409`) until it is removed from the
 
 Money is kept in accounts (`internal/database/ledger`). Amounts are whole grosze stored as `int64`, and every account has a fictional Polish IBAN. An account doesn't know who owns it: a wallet or a fundraiser stores its account ID.
 
-Money only moves through `Transfer`, `Deposit` and `Withdraw`, and every movement is saved as a row in `transfers`. `Transfer` moves money between two accounts. `Deposit` adds money to one account (a top-up) and `Withdraw` takes it out of one (a payment or a payout). A deposit's row has no source account and a withdrawal's has no destination. Every movement locks the accounts it touches and fails with `ErrInsufficientFunds` instead of overdrawing; the database also rejects negative balances. An account's balance always equals the money it received minus the money it sent.
+Money only moves through `Transfer`, `Deposit` and `Withdraw`, and every movement is saved as a row in `transfers`. `Transfer` moves money between two accounts. `Deposit` adds money to one account (a top-up) and `Withdraw` takes it out of one (an external transfer). A deposit's row has no source account and a withdrawal's has no destination. Every movement locks the accounts it touches and fails with `ErrInsufficientFunds` instead of overdrawing; the database also rejects negative balances. An account's balance always equals the money it received minus the money it sent.
 
 To move money together with other writes, use the ledger inside your transaction: `db.Transaction(func(tx *gorm.DB) error { l := ledger.New(tx); ... })`. If the transaction rolls back, its transfers roll back too. A transfer that fails inside it is undone on its own (it runs in a savepoint), so the transaction can carry on.
 
@@ -63,7 +63,7 @@ Every user has a wallet, which is a ledger account whose ID is stored in `users.
 
 `GET /wallet` returns the `iban` and the `balance`. `POST /wallet/top-up` takes an `amount` (1 to 10000000) and a `method` (`blik`, `card` or `transfer`) and adds the money at once, because payments are simulated. The transaction is titled "Wallet top-up" and the method (`BLIK`, `Card` or `Bank transfer`) is its `details`.
 
-`POST /wallet/external-transfer` takes money out of the wallet to the payout account saved in the profile. It takes an `amount` of at least 100 (1,00 zł) and an optional `title` of up to 140 characters; without a title it is "Withdrawal to bank account". It returns `409` when the user has no payout account and `422` when the balance is too low. The money leaves the wallet at once, so it is no longer in the available `balance`, but the transaction stays `pending` until the end of the next business day in Poland (Saturdays and Sundays are skipped, public holidays are not) and is `completed` after that. Its `details` hold the payout IBAN with the middle hidden, like `PL61 … 2874`.
+`POST /wallet/external-transfer` takes money out of the wallet to the external account saved in the profile. It takes an `amount` of at least 100 (1,00 zł) and an optional `title` of up to 140 characters; without a title it is "External transfer". It returns `409` when the user has no external account and `422` when the balance is too low. The money leaves the wallet at once, so it is no longer in the available `balance`, but the transaction stays `pending` until the end of the next business day in Poland (Saturdays and Sundays are skipped, public holidays are not) and is `completed` after that. Its `details` hold the external IBAN with the middle hidden, like `PL61 … 2874`.
 
 `GET /wallet/transactions` lists the transactions of the wallet, newest first, with `limit` (1 to 100, default 20), `offset` and an optional `direction` (`in` or `out`) that keeps only incoming or outgoing money. Each item has its `kind` (`deposit`, `withdrawal` or `transfer`), a `direction` (`in` or `out`), a `status` (`pending` or `completed`), the `amount`, the `title`, the `details` (a second line, or `null`) and `createdAt`; `total` is the number of all transactions.
 

@@ -21,7 +21,7 @@ const basePath = "/wallet"
 type walletStore interface {
 	Get(ctx context.Context, userID int64) (*model.Account, error)
 	Deposit(ctx context.Context, userID, amount int64, title, details string) (*model.Transfer, error)
-	WithdrawToPayoutAccount(ctx context.Context, userID, amount int64, title string) (*model.Transfer, error)
+	TransferToExternalAccount(ctx context.Context, userID, amount int64, title string) (*model.Transfer, error)
 	ListTransactions(ctx context.Context, userID int64, direction ledger.Direction, limit, offset int) (*wallet.Transactions, error)
 }
 
@@ -91,7 +91,7 @@ func (h *Handler) TopUp(ctx *gin.Context) {
 // @Param body body ExternalTransferRequest true "amount in grosze (min 100) and optional title (max 140 characters)"
 // @Success 201 {object} TransactionResponse
 // @Failure 400,401,404,500 {object} handlers.ErrorResponse
-// @Failure 409 {object} handlers.ErrorResponse "payout account is not set"
+// @Failure 409 {object} handlers.ErrorResponse "external account is not set"
 // @Failure 422 {object} handlers.ErrorResponse "insufficient funds"
 // @Router /wallet/external-transfer [post]
 func (h *Handler) ExternalTransfer(ctx *gin.Context) {
@@ -107,8 +107,8 @@ func (h *Handler) ExternalTransfer(ctx *gin.Context) {
 		return
 	}
 
-	transfer, err := h.wallets.WithdrawToPayoutAccount(ctx.Request.Context(), userID, req.Amount, req.transferTitle())
-	if errors.Is(err, wallet.ErrNoPayoutAccount) {
+	transfer, err := h.wallets.TransferToExternalAccount(ctx.Request.Context(), userID, req.Amount, req.transferTitle())
+	if errors.Is(err, wallet.ErrNoExternalAccount) {
 		handlers.Error(ctx, http.StatusConflict, err.Error())
 		return
 	}

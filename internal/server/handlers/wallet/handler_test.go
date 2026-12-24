@@ -32,15 +32,15 @@ var (
 )
 
 type fakeWallets struct {
-	err       error
-	account   model.Account
-	noPayout  bool
-	deposits  []model.Transfer
-	withdrawn []model.Transfer
-	page      wallet.Transactions
-	limit     int
-	offset    int
-	direction ledger.Direction
+	err               error
+	account           model.Account
+	noExternalAccount bool
+	deposits          []model.Transfer
+	withdrawn         []model.Transfer
+	page              wallet.Transactions
+	limit             int
+	offset            int
+	direction         ledger.Direction
 }
 
 func newWallets() *fakeWallets {
@@ -64,9 +64,9 @@ func (f *fakeWallets) Deposit(_ context.Context, _, amount int64, title, details
 	return &t, nil
 }
 
-func (f *fakeWallets) WithdrawToPayoutAccount(_ context.Context, _, amount int64, title string) (*model.Transfer, error) {
-	if f.noPayout {
-		return nil, wallet.ErrNoPayoutAccount
+func (f *fakeWallets) TransferToExternalAccount(_ context.Context, _, amount int64, title string) (*model.Transfer, error) {
+	if f.noExternalAccount {
+		return nil, wallet.ErrNoExternalAccount
 	}
 	if f.err != nil {
 		return nil, f.err
@@ -144,9 +144,9 @@ func TestExternalTransfer(t *testing.T) {
 		name, body, wantTitle string
 	}{
 		{"title", `{"amount":5000,"title":"  Zwrot  "}`, "Zwrot"},
-		{"default title", `{"amount":5000}`, "Withdrawal to bank account"},
-		{"blank title", `{"amount":5000,"title":"   "}`, "Withdrawal to bank account"},
-		{"minimum amount", `{"amount":100}`, "Withdrawal to bank account"},
+		{"default title", `{"amount":5000}`, "External transfer"},
+		{"blank title", `{"amount":5000,"title":"   "}`, "External transfer"},
+		{"minimum amount", `{"amount":100}`, "External transfer"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -157,7 +157,7 @@ func TestExternalTransfer(t *testing.T) {
 				t.Fatalf("response = %+v, want an outgoing withdrawal titled %q", got, tt.wantTitle)
 			}
 			if got.Status != StatusPending || got.Details == nil || *got.Details != "PL61 … 2874" {
-				t.Fatalf("response = %+v, want a pending transfer with the masked payout IBAN", got)
+				t.Fatalf("response = %+v, want a pending transfer with the masked external IBAN", got)
 			}
 		})
 	}
@@ -173,7 +173,7 @@ func TestExternalTransferRejected(t *testing.T) {
 		{"below minimum", `{"amount":99}`, nil, http.StatusBadRequest},
 		{"no amount", `{"title":"x"}`, nil, http.StatusBadRequest},
 		{"title too long", `{"amount":500,"title":"` + strings.Repeat("a", 141) + `"}`, nil, http.StatusBadRequest},
-		{"no payout account", `{"amount":500}`, func(f *fakeWallets) { f.noPayout = true }, http.StatusConflict},
+		{"no external account", `{"amount":500}`, func(f *fakeWallets) { f.noExternalAccount = true }, http.StatusConflict},
 		{"insufficient funds", `{"amount":500}`, func(f *fakeWallets) { f.err = ledger.ErrInsufficientFunds }, http.StatusUnprocessableEntity},
 		{"unexpected error", `{"amount":500}`, func(f *fakeWallets) { f.err = errors.New("boom") }, http.StatusInternalServerError},
 	}
