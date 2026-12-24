@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"school-money-posix/backend/internal/model"
+	fundraisermodel "school-money-posix/backend/internal/model/fundraiser"
 
 	"gorm.io/gorm"
 )
@@ -20,21 +21,20 @@ var (
 )
 
 type FundraiserRepository interface {
-	Create(ctx context.Context, f model.Fundraiser) (*model.Fundraiser, error)
-	ListForUser(ctx context.Context, userID int64) ([]model.Fundraiser, error)
-	GetForUser(ctx context.Context, id, userID int64) (*model.Fundraiser, error)
-	Update(ctx context.Context, id int64, details model.Fundraiser) (*model.Fundraiser, error)
+	Create(ctx context.Context, f fundraisermodel.Fundraiser) (*fundraisermodel.Fundraiser, error)
+	ListForUser(ctx context.Context, userID int64) ([]fundraisermodel.Fundraiser, error)
+	GetForUser(ctx context.Context, id, userID int64) (*fundraisermodel.Fundraiser, error)
+	Update(ctx context.Context, id int64, details fundraisermodel.Fundraiser) (*fundraisermodel.Fundraiser, error)
 	ListChildren(ctx context.Context, id int64) ([]Child, error)
 	SetLogoID(ctx context.Context, id int64, logoID *string) (*string, error)
 	Pay(ctx context.Context, params PayParams) (*PayResult, error)
-	ListPayments(ctx context.Context, id int64) ([]Payment, error)
+	ListPayments(ctx context.Context, id int64) ([]PaymentWithPayer, error)
 	Withdraw(ctx context.Context, params WithdrawParams) (*WithdrawResult, error)
-	CreatePayout(ctx context.Context, params PayoutParams) (*model.FundraiserPayout, error)
-	CreateReturn(ctx context.Context, params PayoutParams) (*model.FundraiserPayout, error)
-	ListPayouts(ctx context.Context, id int64) ([]model.FundraiserPayout, error)
-	PreviewSurplusRefunds(ctx context.Context, id int64) ([]SurplusRefundPreview, error)
-	Close(ctx context.Context, id int64) (*model.Fundraiser, error)
-	ListSurplusRefunds(ctx context.Context, id int64) ([]SurplusRefund, error)
+	CreatePayout(ctx context.Context, params PayoutParams) (*fundraisermodel.Payout, error)
+	CreateReturn(ctx context.Context, params PayoutParams) (*fundraisermodel.Payout, error)
+	ListPayouts(ctx context.Context, id int64) ([]fundraisermodel.Payout, error)
+	PreviewClosingRefunds(ctx context.Context, id int64) ([]ClosingRefundPreview, error)
+	Close(ctx context.Context, id int64) (*fundraisermodel.Fundraiser, error)
 }
 
 type Child struct {
@@ -50,13 +50,13 @@ type PayParams struct {
 	Amount       int64
 }
 
-type Payment struct {
-	model.FundraiserPayment
+type PaymentWithPayer struct {
+	fundraisermodel.Payment
 	PaidBy model.User
 }
 
 type PayResult struct {
-	Payment
+	PaymentWithPayer
 	PaidAmount int64
 }
 
@@ -67,7 +67,7 @@ type WithdrawParams struct {
 }
 
 type WithdrawResult struct {
-	Payment
+	PaymentWithPayer
 	PaidAmount int64
 }
 
@@ -78,16 +78,11 @@ type PayoutParams struct {
 	Title        string
 }
 
-type SurplusRefundPreview struct {
+type ClosingRefundPreview struct {
 	Child      model.Child
 	PaidBy     model.User
 	PaidAmount int64
 	Amount     int64
-}
-
-type SurplusRefund struct {
-	model.FundraiserSurplusRefund
-	PaidBy model.User
 }
 
 type fundraiserRepository struct {

@@ -6,12 +6,13 @@ import (
 	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/database/wallet"
 	"school-money-posix/backend/internal/model"
+	fundraisermodel "school-money-posix/backend/internal/model/fundraiser"
 
 	"gorm.io/gorm"
 )
 
-func (repo *fundraiserRepository) CreatePayout(ctx context.Context, params PayoutParams) (*model.FundraiserPayout, error) {
-	var payout model.FundraiserPayout
+func (repo *fundraiserRepository) CreatePayout(ctx context.Context, params PayoutParams) (*fundraisermodel.Payout, error) {
+	var payout fundraisermodel.Payout
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		fundraiser, err := lockOpenFundraiser(ctx, tx, params.FundraiserID)
 		if err != nil {
@@ -38,8 +39,8 @@ func (repo *fundraiserRepository) CreatePayout(ctx context.Context, params Payou
 	return &payout, nil
 }
 
-func (repo *fundraiserRepository) CreateReturn(ctx context.Context, params PayoutParams) (*model.FundraiserPayout, error) {
-	var returned model.FundraiserPayout
+func (repo *fundraiserRepository) CreateReturn(ctx context.Context, params PayoutParams) (*fundraisermodel.Payout, error) {
+	var returned fundraisermodel.Payout
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		fundraiser, err := lockOpenFundraiser(ctx, tx, params.FundraiserID)
 		if err != nil {
@@ -73,26 +74,26 @@ func (repo *fundraiserRepository) CreateReturn(ctx context.Context, params Payou
 	return &returned, nil
 }
 
-func (repo *fundraiserRepository) ListPayouts(ctx context.Context, id int64) ([]model.FundraiserPayout, error) {
-	return gorm.G[model.FundraiserPayout](repo.db).
+func (repo *fundraiserRepository) ListPayouts(ctx context.Context, id int64) ([]fundraisermodel.Payout, error) {
+	return gorm.G[fundraisermodel.Payout](repo.db).
 		Preload("Transfer", nil).
 		Where("fundraiser_id = ?", id).
 		Order("id DESC").
 		Find(ctx)
 }
 
-func recordPayout(ctx context.Context, tx *gorm.DB, fundraiserID, amount int64, transferParams ledger.TransferParams) (model.FundraiserPayout, error) {
+func recordPayout(ctx context.Context, tx *gorm.DB, fundraiserID, amount int64, transferParams ledger.TransferParams) (fundraisermodel.Payout, error) {
 	transfer, err := ledger.New(tx).Transfer(ctx, transferParams)
 	if err != nil {
-		return model.FundraiserPayout{}, err
+		return fundraisermodel.Payout{}, err
 	}
-	payout := model.FundraiserPayout{
+	payout := fundraisermodel.Payout{
 		FundraiserID: fundraiserID,
 		TransferID:   transfer.ID,
 		Amount:       amount,
 	}
-	if err := gorm.G[model.FundraiserPayout](tx).Create(ctx, &payout); err != nil {
-		return model.FundraiserPayout{}, err
+	if err := gorm.G[fundraisermodel.Payout](tx).Create(ctx, &payout); err != nil {
+		return fundraisermodel.Payout{}, err
 	}
 	payout.Transfer = *transfer
 	return payout, nil
@@ -101,7 +102,7 @@ func recordPayout(ctx context.Context, tx *gorm.DB, fundraiserID, amount int64, 
 func paidOutOf(tx *gorm.DB, fundraiserID int64) (int64, error) {
 	var paidOut int64
 	err := tx.
-		Model(&model.FundraiserPayout{}).
+		Model(&fundraisermodel.Payout{}).
 		Select("coalesce(sum(amount), 0)").
 		Where("fundraiser_id = ?", fundraiserID).
 		Scan(&paidOut).

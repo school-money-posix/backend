@@ -2,11 +2,13 @@ package fundraiser_test
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 
 	"school-money-posix/backend/internal/database/fundraiser"
 	"school-money-posix/backend/internal/model"
+	fundraisermodel "school-money-posix/backend/internal/model/fundraiser"
 
 	"gorm.io/gorm"
 )
@@ -19,7 +21,7 @@ func (setup withdrawalSetup) payFor(t *testing.T, childID int64, payer *model.Us
 	}
 }
 
-func (setup withdrawalSetup) closeTrip(t *testing.T) *model.Fundraiser {
+func (setup withdrawalSetup) closeTrip(t *testing.T) *fundraisermodel.Fundraiser {
 	t.Helper()
 	closed, err := setup.repo.Close(t.Context(), setup.trip.ID)
 	if err != nil {
@@ -28,19 +30,19 @@ func (setup withdrawalSetup) closeTrip(t *testing.T) *model.Fundraiser {
 	return closed
 }
 
-func (setup withdrawalSetup) surplusRefunds(t *testing.T) []model.FundraiserSurplusRefund {
+func (setup withdrawalSetup) closingRefunds(t *testing.T) []fundraisermodel.Payment {
 	t.Helper()
-	refunds, err := gorm.G[model.FundraiserSurplusRefund](setup.db).
-		Where("fundraiser_id = ?", setup.trip.ID).
+	refunds, err := gorm.G[fundraisermodel.Payment](setup.db).
+		Where("fundraiser_id = ? AND is_closing_refund", setup.trip.ID).
 		Order("id").
 		Find(t.Context())
 	if err != nil {
-		t.Fatalf("list surplus refunds: %v", err)
+		t.Fatalf("list closing refunds: %v", err)
 	}
 	return refunds
 }
 
-func TestCloseRefundsTheSurplusInProportionToWhatWasPaid(t *testing.T) {
+func TestCloseRefundsWhatIsLeftInProportionToWhatWasPaid(t *testing.T) {
 	setup := setUpWithdrawal(t)
 	setup.pay(t, setup.parent, 3000)
 	setup.pay(t, setup.otherParent, 1500)
@@ -52,23 +54,23 @@ func TestCloseRefundsTheSurplusInProportionToWhatWasPaid(t *testing.T) {
 	if closed.ClosedAt == nil {
 		t.Fatal("the fundraiser has no closing date")
 	}
-	refunds := setup.surplusRefunds(t)
+	refunds := setup.closingRefunds(t)
 	want := []struct {
 		childID  int64
 		walletID int64
 		amount   int64
 		details  string
 	}{
-		{setup.childID, *setup.parent.WalletAccountID, 334, "Surplus refund for Ann Smith"},
-		{setup.childID, *setup.otherParent.WalletAccountID, 166, "Surplus refund for Ann Smith"},
-		{setup.otherChildID, *setup.otherParent.WalletAccountID, 500, "Surplus refund for Ben Smith"},
+		{setup.childID, *setup.parent.WalletAccountID, 334, "Closing refund for Ann Smith"},
+		{setup.childID, *setup.otherParent.WalletAccountID, 166, "Closing refund for Ann Smith"},
+		{setup.otherChildID, *setup.otherParent.WalletAccountID, 500, "Closing refund for Ben Smith"},
 	}
 	if len(refunds) != len(want) {
-		t.Fatalf("surplus refunds = %+v, want %d", refunds, len(want))
+		t.Fatalf("closing refunds = %+v, want %d", refunds, len(want))
 	}
 	for i, refund := range refunds {
-		if refund.ChildID != want[i].childID || refund.Amount != want[i].amount {
-			t.Fatalf("surplus refund %d = %+v, want %d for child %d", i, refund, want[i].amount, want[i].childID)
+		if refund.ChildID != want[i].childID || refund.Amount != -want[i].amount {
+			t.Fatalf("closing refund %d = %+v, want %d for child %d", i, refund, want[i].amount, want[i].childID)
 		}
 		assertTransfer(t, setup.db, refund.TransferID, setup.trip.AccountID, want[i].walletID, want[i].amount, want[i].details)
 	}
@@ -92,10 +94,10 @@ func TestCloseKeepsWhatWasPaidForTheChildren(t *testing.T) {
 	if len(children) != 2 || children[0].ID != setup.childID || children[0].PaidAmount != 4500 {
 		t.Fatalf("ListChildren = %+v, want 4500 paid for child %d", children, setup.childID)
 	}
-	setup.assertPaymentRows(t, 1)
+	setup.assertPaymentRows(t, 2)
 }
 
-func TestCloseWithoutSurplusRefundsNothing(t *testing.T) {
+func TestCloseWithNothingLeftRefundsNothing(t *testing.T) {
 	tests := map[string]func(*testing.T, withdrawalSetup){
 		"nobody paid": func(*testing.T, withdrawalSetup) {},
 		"everything is paid out": func(t *testing.T, setup withdrawalSetup) {
@@ -118,8 +120,8 @@ func TestCloseWithoutSurplusRefundsNothing(t *testing.T) {
 			if closed.ClosedAt == nil {
 				t.Fatal("the fundraiser has no closing date")
 			}
-			if refunds := setup.surplusRefunds(t); len(refunds) != 0 {
-				t.Fatalf("surplus refunds = %+v, want none", refunds)
+			if refunds := setup.closingRefunds(t); len(refunds) != 0 {
+				t.Fatalf("closing refunds = %+v, want none", refunds)
 			}
 		})
 	}
@@ -133,8 +135,8 @@ func TestCloseSkipsPayersWhoWithdrew(t *testing.T) {
 
 	setup.closeTrip(t)
 
-	if refunds := setup.surplusRefunds(t); len(refunds) != 1 || refunds[0].Amount != 2000 {
-		t.Fatalf("surplus refunds = %+v, want one of 2000", refunds)
+	if refunds := setup.closingRefunds(t); len(refunds) != 1 || refunds[0].Amount != -2000 {
+		t.Fatalf("closing refunds = %+v, want one of -2000", refunds)
 	}
 	setup.assertWallet(t, setup.parent, walletBalance)
 	setup.assertWallet(t, setup.otherParent, walletBalance)
@@ -197,7 +199,7 @@ func TestRemovingChildSkipsClosedFundraisers(t *testing.T) {
 
 	setup.assertWallet(t, setup.parent, walletBalance-4000)
 	assertBalance(t, setup.db, openFundraiser.AccountID, 0)
-	setup.assertPaymentRows(t, 3)
+	setup.assertPaymentRows(t, 4)
 }
 
 func TestCloseMissingFundraiser(t *testing.T) {
@@ -243,4 +245,87 @@ func TestPaymentsDuringClosingLeaveNoMoneyBehind(t *testing.T) {
 	}
 	setup.assertWallet(t, setup.parent, walletBalance)
 	setup.assertFundraiserAccount(t, 0)
+}
+
+func (setup withdrawalSetup) preview(t *testing.T) []fundraiser.ClosingRefundPreview {
+	t.Helper()
+	previews, err := setup.repo.PreviewClosingRefunds(t.Context(), setup.trip.ID)
+	if err != nil {
+		t.Fatalf("PreviewClosingRefunds: %v", err)
+	}
+	return previews
+}
+
+func TestClosingRefundsWhatThePreviewShowed(t *testing.T) {
+	setup := setUpWithdrawal(t)
+	setup.pay(t, setup.parent, 3000)
+	setup.pay(t, setup.otherParent, 1500)
+	setup.payFor(t, setup.otherChildID, setup.otherParent, 4500)
+	setup.payOut(t, 8000)
+
+	previews := setup.preview(t)
+
+	want := []struct {
+		childID, payerID, paidAmount, amount int64
+	}{
+		{setup.childID, setup.parent.ID, 3000, 334},
+		{setup.childID, setup.otherParent.ID, 1500, 166},
+		{setup.otherChildID, setup.otherParent.ID, 4500, 500},
+	}
+	if len(previews) != len(want) {
+		t.Fatalf("previews = %+v, want %d", previews, len(want))
+	}
+	for i, preview := range previews {
+		if preview.Child.ID != want[i].childID || preview.PaidBy.ID != want[i].payerID || preview.PaidAmount != want[i].paidAmount || preview.Amount != want[i].amount {
+			t.Fatalf("preview %d = %+v, want %+v", i, preview, want[i])
+		}
+	}
+	setup.assertTotals(t, 9000, 8000, 1000)
+
+	setup.closeTrip(t)
+
+	payments, err := setup.repo.ListPayments(t.Context(), setup.trip.ID)
+	if err != nil {
+		t.Fatalf("ListPayments: %v", err)
+	}
+	if len(payments) != 6 {
+		t.Fatalf("ListPayments = %+v, want 3 closing refunds and 3 payments", payments)
+	}
+	slices.Reverse(payments)
+	for i, payment := range payments[:3] {
+		if payment.IsClosingRefund {
+			t.Fatalf("payment %d = %+v, want no closing refund", i, payment)
+		}
+	}
+	for i, refund := range payments[3:] {
+		if !refund.IsClosingRefund || refund.Child.ID != want[i].childID || refund.PaidBy.ID != want[i].payerID || refund.Amount != -want[i].amount {
+			t.Fatalf("closing refund %d = %+v, want %+v", i, refund, want[i])
+		}
+	}
+}
+
+func TestPreviewLeavesOutPayersWhoGetNothing(t *testing.T) {
+	setup := setUpWithdrawal(t)
+	setup.pay(t, setup.parent, 2000)
+	setup.pay(t, setup.otherParent, 2500)
+	setup.mustWithdraw(t, setup.otherParent)
+
+	previews := setup.preview(t)
+	if len(previews) != 1 || previews[0].PaidBy.ID != setup.parent.ID || previews[0].Amount != 2000 {
+		t.Fatalf("previews = %+v, want 2000 for User %d", previews, setup.parent.ID)
+	}
+
+	setup.payOut(t, 2000)
+
+	if previews := setup.preview(t); len(previews) != 0 {
+		t.Fatalf("previews with everything paid out = %+v, want none", previews)
+	}
+}
+
+func TestPreviewOfMissingFundraiser(t *testing.T) {
+	setup := setUpWithdrawal(t)
+
+	if _, err := setup.repo.PreviewClosingRefunds(t.Context(), 999); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("PreviewClosingRefunds error = %v, want %v", err, gorm.ErrRecordNotFound)
+	}
 }

@@ -9,6 +9,7 @@ import (
 	"school-money-posix/backend/internal/database/dbtest"
 	"school-money-posix/backend/internal/database/fundraiser"
 	"school-money-posix/backend/internal/model"
+	fundraisermodel "school-money-posix/backend/internal/model/fundraiser"
 
 	"gorm.io/gorm"
 )
@@ -18,7 +19,7 @@ const walletBalance = 10000
 type withdrawalSetup struct {
 	db           *gorm.DB
 	repo         fundraiser.FundraiserRepository
-	trip         *model.Fundraiser
+	trip         *fundraisermodel.Fundraiser
 	childID      int64
 	otherChildID int64
 	parent       *model.User

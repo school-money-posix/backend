@@ -9,6 +9,7 @@ import (
 	"school-money-posix/backend/internal/database/fundraiser"
 	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/model"
+	fundraisermodel "school-money-posix/backend/internal/model/fundraiser"
 	"school-money-posix/backend/internal/server/handlers"
 	"school-money-posix/backend/internal/server/handlers/avatar"
 	"school-money-posix/backend/internal/server/middleware"
@@ -21,21 +22,20 @@ import (
 const basePath = "/fundraisers"
 
 type fundraiserStore interface {
-	Create(ctx context.Context, f model.Fundraiser) (*model.Fundraiser, error)
-	ListForUser(ctx context.Context, userID int64) ([]model.Fundraiser, error)
-	GetForUser(ctx context.Context, id, userID int64) (*model.Fundraiser, error)
-	Update(ctx context.Context, id int64, details model.Fundraiser) (*model.Fundraiser, error)
+	Create(ctx context.Context, f fundraisermodel.Fundraiser) (*fundraisermodel.Fundraiser, error)
+	ListForUser(ctx context.Context, userID int64) ([]fundraisermodel.Fundraiser, error)
+	GetForUser(ctx context.Context, id, userID int64) (*fundraisermodel.Fundraiser, error)
+	Update(ctx context.Context, id int64, details fundraisermodel.Fundraiser) (*fundraisermodel.Fundraiser, error)
 	ListChildren(ctx context.Context, id int64) ([]fundraiser.Child, error)
 	SetLogoID(ctx context.Context, id int64, logoID *string) (*string, error)
 	Pay(ctx context.Context, params fundraiser.PayParams) (*fundraiser.PayResult, error)
-	ListPayments(ctx context.Context, id int64) ([]fundraiser.Payment, error)
+	ListPayments(ctx context.Context, id int64) ([]fundraiser.PaymentWithPayer, error)
 	Withdraw(ctx context.Context, params fundraiser.WithdrawParams) (*fundraiser.WithdrawResult, error)
-	CreatePayout(ctx context.Context, params fundraiser.PayoutParams) (*model.FundraiserPayout, error)
-	CreateReturn(ctx context.Context, params fundraiser.PayoutParams) (*model.FundraiserPayout, error)
-	ListPayouts(ctx context.Context, id int64) ([]model.FundraiserPayout, error)
-	PreviewSurplusRefunds(ctx context.Context, id int64) ([]fundraiser.SurplusRefundPreview, error)
-	Close(ctx context.Context, id int64) (*model.Fundraiser, error)
-	ListSurplusRefunds(ctx context.Context, id int64) ([]fundraiser.SurplusRefund, error)
+	CreatePayout(ctx context.Context, params fundraiser.PayoutParams) (*fundraisermodel.Payout, error)
+	CreateReturn(ctx context.Context, params fundraiser.PayoutParams) (*fundraisermodel.Payout, error)
+	ListPayouts(ctx context.Context, id int64) ([]fundraisermodel.Payout, error)
+	PreviewClosingRefunds(ctx context.Context, id int64) ([]fundraiser.ClosingRefundPreview, error)
+	Close(ctx context.Context, id int64) (*fundraisermodel.Fundraiser, error)
 }
 
 type classStore interface {
@@ -71,9 +71,8 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g.GET("/:id/payouts", h.ListPayouts)
 	g.POST("/:id/payouts", h.CreatePayout)
 	g.POST("/:id/returns", h.CreateReturn)
-	g.GET("/:id/surplus-refunds/preview", h.PreviewSurplusRefunds)
+	g.GET("/:id/closing-refunds/preview", h.PreviewClosingRefunds)
 	g.POST("/:id/close", h.Close)
-	g.GET("/:id/surplus-refunds", h.ListSurplusRefunds)
 }
 
 // @Tags fundraisers
@@ -303,7 +302,7 @@ func (h *Handler) Pay(ctx *gin.Context) {
 
 // @Tags fundraisers
 // @Param id path int true "fundraiser id"
-// @Success 200 {array} PaymentResponse "who paid for which child and when, newest first; refunds have a negative amount"
+// @Success 200 {array} PaymentResponse "who paid for which child and when, newest first; withdrawals and refunds have a negative amount"
 // @Failure 401,404,500 {object} handlers.ErrorResponse
 // @Router /fundraisers/{id}/payments [get]
 func (h *Handler) ListPayments(ctx *gin.Context) {
@@ -374,7 +373,7 @@ func logoUploadKey(fundraiserID int64) string {
 	return "fundraiser-logos/" + strconv.FormatInt(fundraiserID, 10)
 }
 
-func (h *Handler) fundraiserOfTreasurer(ctx *gin.Context) (*model.Fundraiser, int64, bool) {
+func (h *Handler) fundraiserOfTreasurer(ctx *gin.Context) (*fundraisermodel.Fundraiser, int64, bool) {
 	f, userID, ok := h.fundraiserOfCurrentUser(ctx)
 	if !ok {
 		return nil, 0, false
@@ -386,7 +385,7 @@ func (h *Handler) fundraiserOfTreasurer(ctx *gin.Context) (*model.Fundraiser, in
 	return f, userID, true
 }
 
-func (h *Handler) fundraiserOfCurrentUser(ctx *gin.Context) (*model.Fundraiser, int64, bool) {
+func (h *Handler) fundraiserOfCurrentUser(ctx *gin.Context) (*fundraisermodel.Fundraiser, int64, bool) {
 	userID, ok := middleware.UserID(ctx)
 	if !ok {
 		handlers.Error(ctx, http.StatusUnauthorized, "unauthorized")

@@ -8,14 +8,14 @@ import (
 
 	"school-money-posix/backend/internal/database/fundraiser"
 	"school-money-posix/backend/internal/database/ledger"
-	"school-money-posix/backend/internal/model"
+	fundraisermodel "school-money-posix/backend/internal/model/fundraiser"
 	"school-money-posix/backend/internal/server/handlers"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
-type createPayoutFunc func(ctx context.Context, params fundraiser.PayoutParams) (*model.FundraiserPayout, error)
+type createPayoutFunc func(ctx context.Context, params fundraiser.PayoutParams) (*fundraisermodel.Payout, error)
 
 // @Tags fundraisers
 // @Param id path int true "fundraiser id"

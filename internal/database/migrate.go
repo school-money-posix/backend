@@ -2,6 +2,7 @@ package database
 
 import (
 	"school-money-posix/backend/internal/model"
+	"school-money-posix/backend/internal/model/fundraiser"
 
 	"gorm.io/gorm"
 )
@@ -21,10 +22,9 @@ func Migrate(db *gorm.DB) error {
 		&model.Conversation{},
 		&model.Message{},
 		&model.ConversationRead{},
-		&model.Fundraiser{},
-		&model.FundraiserPayment{},
-		&model.FundraiserPayout{},
-		&model.FundraiserSurplusRefund{},
+		&fundraiser.Fundraiser{},
+		&fundraiser.Payment{},
+		&fundraiser.Payout{},
 	)
 }
 

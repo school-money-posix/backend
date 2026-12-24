@@ -8,6 +8,7 @@ import (
 	"school-money-posix/backend/internal/database/fundraiser"
 	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/model"
+	fundraisermodel "school-money-posix/backend/internal/model/fundraiser"
 
 	"gorm.io/gorm"
 )
@@ -21,7 +22,7 @@ func (setup withdrawalSetup) payoutParams(amount int64) fundraiser.PayoutParams 
 	}
 }
 
-func (setup withdrawalSetup) payOut(t *testing.T, amount int64) *model.FundraiserPayout {
+func (setup withdrawalSetup) payOut(t *testing.T, amount int64) *fundraisermodel.Payout {
 	t.Helper()
 	payout, err := setup.repo.CreatePayout(t.Context(), setup.payoutParams(amount))
 	if err != nil {
@@ -30,7 +31,7 @@ func (setup withdrawalSetup) payOut(t *testing.T, amount int64) *model.Fundraise
 	return payout
 }
 
-func (setup withdrawalSetup) returnMoney(t *testing.T, amount int64) *model.FundraiserPayout {
+func (setup withdrawalSetup) returnMoney(t *testing.T, amount int64) *fundraisermodel.Payout {
 	t.Helper()
 	returned, err := setup.repo.CreateReturn(t.Context(), setup.payoutParams(amount))
 	if err != nil {

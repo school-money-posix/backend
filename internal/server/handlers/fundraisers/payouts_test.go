@@ -11,6 +11,7 @@ import (
 	"school-money-posix/backend/internal/database/fundraiser"
 	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/model"
+	fundraisermodel "school-money-posix/backend/internal/model/fundraiser"
 
 	"gorm.io/gorm"
 )
@@ -21,8 +22,8 @@ const (
 	validPayout = `{"amount":3000,"title":"  Theatre deposit "}`
 )
 
-func payoutOf(id, amount int64) model.FundraiserPayout {
-	return model.FundraiserPayout{
+func payoutOf(id, amount int64) fundraisermodel.Payout {
+	return fundraisermodel.Payout{
 		ID:        id,
 		Amount:    amount,
 		Transfer:  model.Transfer{Title: "Theatre trip", Details: "Theatre deposit"},
@@ -134,7 +135,7 @@ func TestInsufficientFundsNamesTheAccount(t *testing.T) {
 func TestParentSeesPayoutsAndReturns(t *testing.T) {
 	fundraisers := newFundraisers()
 	fundraisers.add()
-	fundraisers.payouts = []model.FundraiserPayout{payoutOf(42, -1000), payoutOf(41, 3000)}
+	fundraisers.payouts = []fundraisermodel.Payout{payoutOf(42, -1000), payoutOf(41, 3000)}
 
 	got := decode[[]map[string]any](t, serve(t, fundraisers, http.MethodGet, payoutsPath, "", parentID), http.StatusOK)
 

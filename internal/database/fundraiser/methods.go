@@ -7,6 +7,7 @@ import (
 
 	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/model"
+	fundraisermodel "school-money-posix/backend/internal/model/fundraiser"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -17,9 +18,9 @@ const (
 		(SELECT count(*) FROM (
 			SELECT child_id FROM class_memberships WHERE class_id = fundraisers.class_id AND joined_at IS NOT NULL
 			UNION
-			SELECT child_id FROM fundraiser_payments WHERE fundraiser_id = fundraisers.id GROUP BY child_id HAVING sum(amount) > 0
+			SELECT child_id FROM fundraiser_payments WHERE fundraiser_id = fundraisers.id AND NOT is_closing_refund GROUP BY child_id HAVING sum(amount) > 0
 		) AS children_of_fundraiser) AS children_count,
-		(SELECT coalesce(sum(amount), 0) FROM fundraiser_payments WHERE fundraiser_id = fundraisers.id) AS collected_amount,
+		(SELECT coalesce(sum(amount), 0) FROM fundraiser_payments WHERE fundraiser_id = fundraisers.id AND NOT is_closing_refund) AS collected_amount,
 		(SELECT coalesce(sum(amount), 0) FROM fundraiser_payouts WHERE fundraiser_id = fundraisers.id) AS paid_out_amount`
 
 	visibleTo = `fundraisers.class_id IN (SELECT id FROM classes WHERE treasurer_id = @user OR id IN (
@@ -29,20 +30,20 @@ const (
 
 	activeChildOf = `id IN (SELECT child_id FROM class_memberships WHERE ` + activeMembershipOf + `)`
 
-	paidChildOf = `id IN (SELECT child_id FROM fundraiser_payments WHERE fundraiser_id = ? GROUP BY child_id HAVING sum(amount) > 0)`
+	paidChildOf = `id IN (SELECT child_id FROM fundraiser_payments WHERE fundraiser_id = ? AND NOT is_closing_refund GROUP BY child_id HAVING sum(amount) > 0)`
 
 	refundablePayments = `child_id = ? AND fundraiser_id IN (SELECT id FROM fundraisers WHERE class_id = ? AND closed_at IS NULL
 		AND (SELECT coalesce(sum(amount), 0) FROM fundraiser_payouts WHERE fundraiser_id = fundraisers.id) = 0)`
 )
 
-func (repo *fundraiserRepository) Create(ctx context.Context, f model.Fundraiser) (*model.Fundraiser, error) {
+func (repo *fundraiserRepository) Create(ctx context.Context, f fundraisermodel.Fundraiser) (*fundraisermodel.Fundraiser, error) {
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		account, err := ledger.New(tx).CreateAccount(ctx)
 		if err != nil {
 			return err
 		}
 		f.AccountID = account.ID
-		return gorm.G[model.Fundraiser](tx).Create(ctx, &f)
+		return gorm.G[fundraisermodel.Fundraiser](tx).Create(ctx, &f)
 	})
 	if err != nil {
 		return nil, err
@@ -50,14 +51,14 @@ func (repo *fundraiserRepository) Create(ctx context.Context, f model.Fundraiser
 	return repo.get(ctx, f.ID)
 }
 
-func (repo *fundraiserRepository) ListForUser(ctx context.Context, userID int64) ([]model.Fundraiser, error) {
+func (repo *fundraiserRepository) ListForUser(ctx context.Context, userID int64) ([]fundraisermodel.Fundraiser, error) {
 	return repo.withTotals().
 		Where(visibleTo, sql.Named("user", userID)).
 		Order("id DESC").
 		Find(ctx)
 }
 
-func (repo *fundraiserRepository) GetForUser(ctx context.Context, id, userID int64) (*model.Fundraiser, error) {
+func (repo *fundraiserRepository) GetForUser(ctx context.Context, id, userID int64) (*fundraisermodel.Fundraiser, error) {
 	f, err := repo.withTotals().
 		Where("id = ?", id).
 		Where(visibleTo, sql.Named("user", userID)).
@@ -68,7 +69,7 @@ func (repo *fundraiserRepository) GetForUser(ctx context.Context, id, userID int
 	return &f, nil
 }
 
-func (repo *fundraiserRepository) get(ctx context.Context, id int64) (*model.Fundraiser, error) {
+func (repo *fundraiserRepository) get(ctx context.Context, id int64) (*fundraisermodel.Fundraiser, error) {
 	f, err := repo.withTotals().
 		Where("id = ?", id).
 		First(ctx)
@@ -78,20 +79,20 @@ func (repo *fundraiserRepository) get(ctx context.Context, id int64) (*model.Fun
 	return &f, nil
 }
 
-func (repo *fundraiserRepository) withTotals() gorm.ChainInterface[model.Fundraiser] {
-	return gorm.G[model.Fundraiser](repo.db).
+func (repo *fundraiserRepository) withTotals() gorm.ChainInterface[fundraisermodel.Fundraiser] {
+	return gorm.G[fundraisermodel.Fundraiser](repo.db).
 		Select(withTotals).
 		Preload("Class", nil).
 		Preload("Account", nil)
 }
 
-func (repo *fundraiserRepository) Update(ctx context.Context, id int64, details model.Fundraiser) (*model.Fundraiser, error) {
+func (repo *fundraiserRepository) Update(ctx context.Context, id int64, details fundraisermodel.Fundraiser) (*fundraisermodel.Fundraiser, error) {
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if _, err := lockOpenFundraiser(ctx, tx, id); err != nil {
 			return err
 		}
 		return tx.
-			Model(&model.Fundraiser{ID: id}).
+			Model(&fundraisermodel.Fundraiser{ID: id}).
 			Updates(map[string]any{
 				"goal":             details.Goal,
 				"description":      details.Description,
@@ -126,9 +127,9 @@ func (repo *fundraiserRepository) ListChildren(ctx context.Context, id int64) ([
 		Amount  int64
 	}
 	err = repo.db.WithContext(ctx).
-		Model(&model.FundraiserPayment{}).
+		Model(&fundraisermodel.Payment{}).
 		Select("child_id, sum(amount) AS amount").
-		Where("fundraiser_id = ?", id).
+		Where("fundraiser_id = ? AND NOT is_closing_refund", id).
 		Group("child_id").
 		Scan(&paid).
 		Error
@@ -152,8 +153,8 @@ func (repo *fundraiserRepository) ListChildren(ctx context.Context, id int64) ([
 }
 
 func (repo *fundraiserRepository) SetLogoID(ctx context.Context, id int64, logoID *string) (*string, error) {
-	var old model.Fundraiser
-	err := gorm.G[model.Fundraiser](repo.db).
+	var old fundraisermodel.Fundraiser
+	err := gorm.G[fundraisermodel.Fundraiser](repo.db).
 		Raw("UPDATE fundraisers SET logo_id = ? WHERE id = ? RETURNING old.id, old.logo_id", logoID, id).
 		Scan(ctx, &old)
 	if err != nil {
@@ -218,13 +219,13 @@ func (repo *fundraiserRepository) Pay(ctx context.Context, params PayParams) (*P
 			return err
 		}
 
-		payment.FundraiserPayment = model.FundraiserPayment{
+		payment.Payment = fundraisermodel.Payment{
 			FundraiserID: f.ID,
 			ChildID:      child.ID,
 			TransferID:   transfer.ID,
 			Amount:       params.Amount,
 		}
-		if err := gorm.G[model.FundraiserPayment](tx).Create(ctx, &payment.FundraiserPayment); err != nil {
+		if err := gorm.G[fundraisermodel.Payment](tx).Create(ctx, &payment.Payment); err != nil {
 			return err
 		}
 		payment.Fundraiser, payment.Child, payment.Transfer, payment.PaidBy = f, child, *transfer, payer
@@ -237,8 +238,8 @@ func (repo *fundraiserRepository) Pay(ctx context.Context, params PayParams) (*P
 	return &payment, nil
 }
 
-func (repo *fundraiserRepository) ListPayments(ctx context.Context, id int64) ([]Payment, error) {
-	payments, err := gorm.G[model.FundraiserPayment](repo.db).
+func (repo *fundraiserRepository) ListPayments(ctx context.Context, id int64) ([]PaymentWithPayer, error) {
+	payments, err := gorm.G[fundraisermodel.Payment](repo.db).
 		Preload("Child", nil).
 		Preload("Transfer", nil).
 		Where("fundraiser_id = ?", id).
@@ -257,9 +258,9 @@ func (repo *fundraiserRepository) ListPayments(ctx context.Context, id int64) ([
 		return nil, err
 	}
 
-	list := make([]Payment, 0, len(payments))
+	list := make([]PaymentWithPayer, 0, len(payments))
 	for _, p := range payments {
-		list = append(list, Payment{FundraiserPayment: p, PaidBy: byWallet[p.PayerWalletID()]})
+		list = append(list, PaymentWithPayer{Payment: p, PaidBy: byWallet[p.PayerWalletID()]})
 	}
 	return list, nil
 }
@@ -311,7 +312,7 @@ func (repo *fundraiserRepository) Withdraw(ctx context.Context, params WithdrawP
 		if paidByPayer.amount <= 0 {
 			return ErrNothingToWithdraw
 		}
-		withdrawn, err := transferBackToPayers(ctx, tx, fundraiser, childPayments.child, []payerAmount{paidByPayer}, "Withdrawal")
+		withdrawn, err := transferBackToPayers(ctx, tx, fundraiser, childPayments.child, []payerAmount{paidByPayer}, reasonWithdrawal)
 		if err != nil {
 			return err
 		}
@@ -320,7 +321,7 @@ func (repo *fundraiserRepository) Withdraw(ctx context.Context, params WithdrawP
 			return err
 		}
 
-		withdrawal.FundraiserPayment = withdrawn[0]
+		withdrawal.Payment = withdrawn[0]
 		withdrawal.Fundraiser, withdrawal.Child, withdrawal.PaidBy = fundraiser, childPayments.child, payer
 		withdrawal.PaidAmount = stillPaid
 		return nil
@@ -331,18 +332,18 @@ func (repo *fundraiserRepository) Withdraw(ctx context.Context, params WithdrawP
 	return &withdrawal, nil
 }
 
-func lockOpenFundraiser(ctx context.Context, tx *gorm.DB, id int64) (model.Fundraiser, error) {
-	fundraiser, err := gorm.G[model.Fundraiser](
+func lockOpenFundraiser(ctx context.Context, tx *gorm.DB, id int64) (fundraisermodel.Fundraiser, error) {
+	fundraiser, err := gorm.G[fundraisermodel.Fundraiser](
 		tx,
 		clause.Locking{Strength: clause.LockingStrengthUpdate},
 	).
 		Where("id = ?", id).
 		First(ctx)
 	if err != nil {
-		return model.Fundraiser{}, err
+		return fundraisermodel.Fundraiser{}, err
 	}
 	if fundraiser.ClosedAt != nil {
-		return model.Fundraiser{}, ErrClosed
+		return fundraisermodel.Fundraiser{}, ErrClosed
 	}
 	return fundraiser, nil
 }
@@ -350,7 +351,7 @@ func lockOpenFundraiser(ctx context.Context, tx *gorm.DB, id int64) (model.Fundr
 func paidFor(tx *gorm.DB, fundraiserID, childID int64) (int64, error) {
 	var paid int64
 	err := tx.
-		Model(&model.FundraiserPayment{}).
+		Model(&fundraisermodel.Payment{}).
 		Select("coalesce(sum(amount), 0)").
 		Where("fundraiser_id = ? AND child_id = ?", fundraiserID, childID).
 		Scan(&paid).
@@ -359,7 +360,7 @@ func paidFor(tx *gorm.DB, fundraiserID, childID int64) (int64, error) {
 }
 
 func RefundRemovedChild(ctx context.Context, tx *gorm.DB, classID, childID int64) error {
-	fundraisers, err := gorm.G[model.Fundraiser](
+	fundraisers, err := gorm.G[fundraisermodel.Fundraiser](
 		tx,
 		clause.Locking{Strength: clause.LockingStrengthUpdate},
 	).
@@ -374,13 +375,13 @@ func RefundRemovedChild(ctx context.Context, tx *gorm.DB, classID, childID int64
 		return err
 	}
 
-	paymentsOfFundraiser := make(map[int64][]model.FundraiserPayment)
+	paymentsOfFundraiser := make(map[int64][]fundraisermodel.Payment)
 	for _, payment := range payments {
 		paymentsOfFundraiser[payment.FundraiserID] = append(paymentsOfFundraiser[payment.FundraiserID], payment)
 	}
 	for _, fundraiser := range fundraisers {
 		for _, childPayments := range groupByChildAndPayer(paymentsOfFundraiser[fundraiser.ID]) {
-			_, err := transferBackToPayers(ctx, tx, fundraiser, childPayments.child, childPayments.payers, "Refund")
+			_, err := transferBackToPayers(ctx, tx, fundraiser, childPayments.child, childPayments.payers, reasonChildRemoved)
 			if err != nil {
 				return err
 			}
@@ -389,8 +390,8 @@ func RefundRemovedChild(ctx context.Context, tx *gorm.DB, classID, childID int64
 	return nil
 }
 
-func findPayments(ctx context.Context, tx *gorm.DB, query string, args ...any) ([]model.FundraiserPayment, error) {
-	return gorm.G[model.FundraiserPayment](tx).
+func findPayments(ctx context.Context, tx *gorm.DB, query string, args ...any) ([]fundraisermodel.Payment, error) {
+	return gorm.G[fundraisermodel.Payment](tx).
 		Preload("Child", nil).
 		Preload("Transfer", nil).
 		Where(query, args...).
@@ -408,7 +409,7 @@ type paymentsForChild struct {
 	payers []payerAmount
 }
 
-func groupByChildAndPayer(payments []model.FundraiserPayment) []paymentsForChild {
+func groupByChildAndPayer(payments []fundraisermodel.Payment) []paymentsForChild {
 	var grouped []paymentsForChild
 	positions := make(map[int64]int)
 	for _, payment := range payments {
@@ -442,9 +443,17 @@ func (childPayments *paymentsForChild) amountPaidBy(walletID int64) payerAmount 
 	return payerAmount{walletID: walletID}
 }
 
-func transferBackToPayers(ctx context.Context, tx *gorm.DB, fundraiser model.Fundraiser, child model.Child, payers []payerAmount, reason string) ([]model.FundraiserPayment, error) {
-	details := reason + " for " + child.FirstName + " " + child.LastName
-	var transferredBack []model.FundraiserPayment
+type refundReason string
+
+const (
+	reasonWithdrawal   refundReason = "Withdrawal"
+	reasonChildRemoved refundReason = "Refund"
+	reasonClosing      refundReason = "Closing refund"
+)
+
+func transferBackToPayers(ctx context.Context, tx *gorm.DB, fundraiser fundraisermodel.Fundraiser, child model.Child, payers []payerAmount, reason refundReason) ([]fundraisermodel.Payment, error) {
+	details := string(reason) + " for " + child.FirstName + " " + child.LastName
+	var transferredBack []fundraisermodel.Payment
 	for _, payer := range payers {
 		if payer.amount == 0 {
 			continue
@@ -460,13 +469,14 @@ func transferBackToPayers(ctx context.Context, tx *gorm.DB, fundraiser model.Fun
 		if err != nil {
 			return nil, err
 		}
-		payment := model.FundraiserPayment{
-			FundraiserID: fundraiser.ID,
-			ChildID:      child.ID,
-			TransferID:   transfer.ID,
-			Amount:       -payer.amount,
+		payment := fundraisermodel.Payment{
+			FundraiserID:    fundraiser.ID,
+			ChildID:         child.ID,
+			TransferID:      transfer.ID,
+			Amount:          -payer.amount,
+			IsClosingRefund: reason == reasonClosing,
 		}
-		if err := gorm.G[model.FundraiserPayment](tx).Create(ctx, &payment); err != nil {
+		if err := gorm.G[fundraisermodel.Payment](tx).Create(ctx, &payment); err != nil {
 			return nil, err
 		}
 		transferredBack = append(transferredBack, payment)
