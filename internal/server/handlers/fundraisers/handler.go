@@ -9,6 +9,7 @@ import (
 	"school-money-posix/backend/internal/database/fundraiser"
 	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/model"
+	fundraisermodel "school-money-posix/backend/internal/model/fundraiser"
 	"school-money-posix/backend/internal/server/handlers"
 	"school-money-posix/backend/internal/server/handlers/avatar"
 	"school-money-posix/backend/internal/server/middleware"
@@ -21,15 +22,20 @@ import (
 const basePath = "/fundraisers"
 
 type fundraiserStore interface {
-	Create(ctx context.Context, f model.Fundraiser) (*model.Fundraiser, error)
-	ListForUser(ctx context.Context, userID int64) ([]model.Fundraiser, error)
-	GetForUser(ctx context.Context, id, userID int64) (*model.Fundraiser, error)
-	Update(ctx context.Context, id int64, details model.Fundraiser) (*model.Fundraiser, error)
+	Create(ctx context.Context, f fundraisermodel.Fundraiser) (*fundraisermodel.Fundraiser, error)
+	ListForUser(ctx context.Context, userID int64) ([]fundraisermodel.Fundraiser, error)
+	GetForUser(ctx context.Context, id, userID int64) (*fundraisermodel.Fundraiser, error)
+	Update(ctx context.Context, id int64, details fundraisermodel.Fundraiser) (*fundraisermodel.Fundraiser, error)
 	ListChildren(ctx context.Context, id int64) ([]fundraiser.Child, error)
 	SetLogoID(ctx context.Context, id int64, logoID *string) (*string, error)
 	Pay(ctx context.Context, params fundraiser.PayParams) (*fundraiser.PayResult, error)
-	ListPayments(ctx context.Context, id int64) ([]fundraiser.Payment, error)
+	ListPayments(ctx context.Context, id int64) ([]fundraiser.PaymentWithPayer, error)
 	Withdraw(ctx context.Context, params fundraiser.WithdrawParams) (*fundraiser.WithdrawResult, error)
+	CreatePayout(ctx context.Context, params fundraiser.PayoutParams) (*fundraisermodel.Payout, error)
+	CreateReturn(ctx context.Context, params fundraiser.PayoutParams) (*fundraisermodel.Payout, error)
+	ListPayouts(ctx context.Context, id int64) ([]fundraisermodel.Payout, error)
+	PreviewClosingRefunds(ctx context.Context, id int64) ([]fundraiser.ClosingRefundPreview, error)
+	Close(ctx context.Context, id int64) (*fundraisermodel.Fundraiser, error)
 }
 
 type classStore interface {
@@ -62,6 +68,11 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g.GET("/:id/payments", h.ListPayments)
 	g.POST("/:id/payments", h.Pay)
 	g.POST("/:id/children/:childId/withdraw", h.Withdraw)
+	g.GET("/:id/payouts", h.ListPayouts)
+	g.POST("/:id/payouts", h.CreatePayout)
+	g.POST("/:id/returns", h.CreateReturn)
+	g.GET("/:id/closing-refunds/preview", h.PreviewClosingRefunds)
+	g.POST("/:id/close", h.Close)
 }
 
 // @Tags fundraisers
@@ -160,6 +171,7 @@ func (h *Handler) Get(ctx *gin.Context) {
 // @Param body body FundraiserRequest true "dates are YYYY-MM-DD and amountPerChild is in grosze"
 // @Success 200 {object} FundraiserResponse
 // @Failure 400,401,403,404,500 {object} handlers.ErrorResponse
+// @Failure 409 {object} handlers.ErrorResponse "fundraiser is closed"
 // @Router /fundraisers/{id} [put]
 func (h *Handler) Update(ctx *gin.Context) {
 	f, userID, ok := h.fundraiserOfTreasurer(ctx)
@@ -183,6 +195,10 @@ func (h *Handler) Update(ctx *gin.Context) {
 		fundraiserNotFound(ctx)
 		return
 	}
+	if errors.Is(err, fundraiser.ErrClosed) {
+		handlers.Error(ctx, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		handlers.InternalError(ctx, "update fundraiser", err)
 		return
@@ -195,10 +211,10 @@ func (h *Handler) Update(ctx *gin.Context) {
 // @Param id path int true "fundraiser id"
 // @Param body body avatar.UploadRequest true "logo content type and size in bytes (max 1 MiB)"
 // @Success 200 {object} avatar.UploadResponse
-// @Failure 400,401,403,404,500 {object} handlers.ErrorResponse
+// @Failure 400,401,403,404,409,500 {object} handlers.ErrorResponse
 // @Router /fundraisers/{id}/logo/upload-url [post]
 func (h *Handler) RequestLogoUpload(ctx *gin.Context) {
-	f, _, ok := h.fundraiserOfTreasurer(ctx)
+	f, ok := h.openFundraiserOfTreasurer(ctx)
 	if !ok {
 		return
 	}
@@ -212,7 +228,7 @@ func (h *Handler) RequestLogoUpload(ctx *gin.Context) {
 // @Failure 401,403,404,409,500 {object} handlers.ErrorResponse
 // @Router /fundraisers/{id}/logo/uploaded [post]
 func (h *Handler) ConfirmLogoUpload(ctx *gin.Context) {
-	f, _, ok := h.fundraiserOfTreasurer(ctx)
+	f, ok := h.openFundraiserOfTreasurer(ctx)
 	if !ok {
 		return
 	}
@@ -223,10 +239,10 @@ func (h *Handler) ConfirmLogoUpload(ctx *gin.Context) {
 // @Tags fundraisers
 // @Param id path int true "fundraiser id"
 // @Success 204
-// @Failure 401,403,404,500 {object} handlers.ErrorResponse
+// @Failure 401,403,404,409,500 {object} handlers.ErrorResponse
 // @Router /fundraisers/{id}/logo [delete]
 func (h *Handler) DeleteLogo(ctx *gin.Context) {
-	f, _, ok := h.fundraiserOfTreasurer(ctx)
+	f, ok := h.openFundraiserOfTreasurer(ctx)
 	if !ok {
 		return
 	}
@@ -236,10 +252,10 @@ func (h *Handler) DeleteLogo(ctx *gin.Context) {
 
 // @Tags fundraisers
 // @Param id path int true "fundraiser id"
-// @Param body body PayRequest true "child of the class and amount in grosze taken from the wallet; what is more than the child still owes comes back as change"
+// @Param body body PayRequest true "child of the class and amount in grosze, at most what the child still has to pay"
 // @Success 201 {object} PayResponse
 // @Failure 400,401,404,500 {object} handlers.ErrorResponse
-// @Failure 409 {object} handlers.ErrorResponse "child has already paid the whole amount"
+// @Failure 409 {object} handlers.ErrorResponse "amount is more than the child still has to pay, or the fundraiser is closed"
 // @Failure 422 {object} handlers.ErrorResponse "insufficient funds"
 // @Router /fundraisers/{id}/payments [post]
 func (h *Handler) Pay(ctx *gin.Context) {
@@ -268,7 +284,7 @@ func (h *Handler) Pay(ctx *gin.Context) {
 		fundraiserNotFound(ctx)
 		return
 	}
-	if errors.Is(err, fundraiser.ErrAlreadyPaid) {
+	if errors.Is(err, fundraiser.ErrAlreadyPaid) || errors.Is(err, fundraiser.ErrOverpayment) || errors.Is(err, fundraiser.ErrClosed) {
 		handlers.Error(ctx, http.StatusConflict, err.Error())
 		return
 	}
@@ -286,7 +302,7 @@ func (h *Handler) Pay(ctx *gin.Context) {
 
 // @Tags fundraisers
 // @Param id path int true "fundraiser id"
-// @Success 200 {array} PaymentResponse "who paid for which child and when, newest first; refunds have a negative amount"
+// @Success 200 {array} PaymentResponse "who paid for which child and when, newest first; withdrawals and refunds have a negative amount"
 // @Failure 401,404,500 {object} handlers.ErrorResponse
 // @Router /fundraisers/{id}/payments [get]
 func (h *Handler) ListPayments(ctx *gin.Context) {
@@ -313,8 +329,7 @@ func (h *Handler) ListPayments(ctx *gin.Context) {
 // @Param childId path int true "child the current user paid for"
 // @Success 201 {object} WithdrawResponse "everything the current user still has paid for the child, given back to their wallet; what other parents paid stays"
 // @Failure 401,404,500 {object} handlers.ErrorResponse
-// @Failure 409 {object} handlers.ErrorResponse "nothing to withdraw for the child"
-// @Failure 422 {object} handlers.ErrorResponse "not enough money in the fundraiser account"
+// @Failure 409 {object} handlers.ErrorResponse "nothing to withdraw for the child, money is paid out of the fundraiser, or it is closed"
 // @Router /fundraisers/{id}/children/{childId}/withdraw [post]
 func (h *Handler) Withdraw(ctx *gin.Context) {
 	fundraiserOfUser, userID, ok := h.fundraiserOfCurrentUser(ctx)
@@ -336,12 +351,8 @@ func (h *Handler) Withdraw(ctx *gin.Context) {
 		fundraiserNotFound(ctx)
 		return
 	}
-	if errors.Is(err, fundraiser.ErrNothingToWithdraw) {
+	if errors.Is(err, fundraiser.ErrNothingToWithdraw) || errors.Is(err, fundraiser.ErrMoneyPaidOut) || errors.Is(err, fundraiser.ErrClosed) {
 		handlers.Error(ctx, http.StatusConflict, err.Error())
-		return
-	}
-	if errors.Is(err, ledger.ErrInsufficientFunds) {
-		handlers.Error(ctx, http.StatusUnprocessableEntity, "not enough money in the fundraiser account")
 		return
 	}
 	if err != nil {
@@ -362,7 +373,7 @@ func logoUploadKey(fundraiserID int64) string {
 	return "fundraiser-logos/" + strconv.FormatInt(fundraiserID, 10)
 }
 
-func (h *Handler) fundraiserOfTreasurer(ctx *gin.Context) (*model.Fundraiser, int64, bool) {
+func (h *Handler) fundraiserOfTreasurer(ctx *gin.Context) (*fundraisermodel.Fundraiser, int64, bool) {
 	f, userID, ok := h.fundraiserOfCurrentUser(ctx)
 	if !ok {
 		return nil, 0, false
@@ -374,7 +385,7 @@ func (h *Handler) fundraiserOfTreasurer(ctx *gin.Context) (*model.Fundraiser, in
 	return f, userID, true
 }
 
-func (h *Handler) fundraiserOfCurrentUser(ctx *gin.Context) (*model.Fundraiser, int64, bool) {
+func (h *Handler) fundraiserOfCurrentUser(ctx *gin.Context) (*fundraisermodel.Fundraiser, int64, bool) {
 	userID, ok := middleware.UserID(ctx)
 	if !ok {
 		handlers.Error(ctx, http.StatusUnauthorized, "unauthorized")
@@ -399,7 +410,10 @@ func (h *Handler) fundraiserOfCurrentUser(ctx *gin.Context) (*model.Fundraiser, 
 	return f, userID, true
 }
 
-const fundraiserNotFoundMessage = "fundraiser not found"
+const (
+	fundraiserNotFoundMessage     = "fundraiser not found"
+	fundraiserAccountShortMessage = "not enough money in the fundraiser account"
+)
 
 func fundraiserNotFound(ctx *gin.Context) {
 	handlers.Error(ctx, http.StatusNotFound, fundraiserNotFoundMessage)

@@ -7,6 +7,7 @@ import (
 
 	"school-money-posix/backend/internal/database/fundraiser"
 	"school-money-posix/backend/internal/model"
+	fundraisermodel "school-money-posix/backend/internal/model/fundraiser"
 	"school-money-posix/backend/internal/server/handlers/avatar"
 	"school-money-posix/backend/internal/storage"
 )
@@ -19,8 +20,8 @@ type FundraiserRequest struct {
 	AmountPerChild int64  `json:"amountPerChild" binding:"required,gt=0,lte=10000000" example:"4500"`
 }
 
-func (r FundraiserRequest) toFundraiser() (model.Fundraiser, error) {
-	f := model.Fundraiser{
+func (r FundraiserRequest) toFundraiser() (fundraisermodel.Fundraiser, error) {
+	f := fundraisermodel.Fundraiser{
 		Goal:           strings.TrimSpace(r.Goal),
 		Description:    strings.TrimSpace(r.Description),
 		AmountPerChild: r.AmountPerChild,
@@ -66,12 +67,14 @@ type FundraiserResponse struct {
 	ChildrenCount   int64         `json:"childrenCount" example:"3"`
 	TargetAmount    int64         `json:"targetAmount" example:"13500"`
 	CollectedAmount int64         `json:"collectedAmount" example:"8000"`
+	PaidOutAmount   int64         `json:"paidOutAmount" example:"3000"`
 	IBAN            string        `json:"iban" example:"PL27999000001234567890123456"`
-	Balance         int64         `json:"balance" example:"8000"`
+	Balance         int64         `json:"balance" example:"5000"`
+	ClosedAt        *time.Time    `json:"closedAt"`
 	IsTreasurer     bool          `json:"isTreasurer"`
 }
 
-func NewFundraiserResponse(f *model.Fundraiser, userID int64, store storage.Storage) FundraiserResponse {
+func NewFundraiserResponse(f *fundraisermodel.Fundraiser, userID int64, store storage.Storage) FundraiserResponse {
 	return FundraiserResponse{
 		ID:              f.ID,
 		Class:           ClassResponse{ID: f.Class.ID, Name: f.Class.Name},
@@ -84,8 +87,10 @@ func NewFundraiserResponse(f *model.Fundraiser, userID int64, store storage.Stor
 		ChildrenCount:   f.ChildrenCount,
 		TargetAmount:    f.TargetAmount(),
 		CollectedAmount: f.CollectedAmount,
+		PaidOutAmount:   f.PaidOutAmount,
 		IBAN:            f.Account.IBAN,
 		Balance:         f.Account.Balance,
+		ClosedAt:        f.ClosedAt,
 		IsTreasurer:     f.Class.TreasurerID == userID,
 	}
 }
@@ -128,6 +133,7 @@ type ChildResponse struct {
 	PersonResponse
 	PaidAmount int64         `json:"paidAmount" example:"3500"`
 	Status     PaymentStatus `json:"status" enums:"unpaid,partial,paid"`
+	HasLeft    bool          `json:"hasLeft"`
 }
 
 type FundraiserDetailsResponse struct {
@@ -135,7 +141,7 @@ type FundraiserDetailsResponse struct {
 	Children []ChildResponse `json:"children"`
 }
 
-func NewFundraiserDetailsResponse(f *model.Fundraiser, children []fundraiser.Child, userID int64, store storage.Storage) FundraiserDetailsResponse {
+func NewFundraiserDetailsResponse(f *fundraisermodel.Fundraiser, children []fundraiser.Child, userID int64, store storage.Storage) FundraiserDetailsResponse {
 	resp := FundraiserDetailsResponse{
 		FundraiserResponse: NewFundraiserResponse(f, userID, store),
 		Children:           make([]ChildResponse, 0, len(children)),
@@ -146,6 +152,7 @@ func NewFundraiserDetailsResponse(f *model.Fundraiser, children []fundraiser.Chi
 			PersonResponse: newChildResponse(&c.Child, store),
 			PaidAmount:     c.PaidAmount,
 			Status:         paymentStatus(c.PaidAmount, f.AmountPerChild),
+			HasLeft:        c.HasLeft,
 		})
 	}
 	return resp
@@ -157,34 +164,34 @@ type PayRequest struct {
 }
 
 type PaymentResponse struct {
-	ID        int64          `json:"id"`
-	Child     PersonResponse `json:"child"`
-	PaidBy    PersonResponse `json:"paidBy"`
-	Amount    int64          `json:"amount" example:"3500"`
-	CreatedAt time.Time      `json:"createdAt"`
+	ID              int64          `json:"id"`
+	Child           PersonResponse `json:"child"`
+	PaidBy          PersonResponse `json:"paidBy"`
+	Amount          int64          `json:"amount" example:"3500"`
+	IsClosingRefund bool           `json:"isClosingRefund"`
+	CreatedAt       time.Time      `json:"createdAt"`
 }
 
-func NewPaymentResponse(p *fundraiser.Payment, store storage.Storage) PaymentResponse {
+func NewPaymentResponse(p *fundraiser.PaymentWithPayer, store storage.Storage) PaymentResponse {
 	return PaymentResponse{
-		ID:        p.ID,
-		Child:     newChildResponse(&p.Child, store),
-		PaidBy:    newUserResponse(&p.PaidBy, store),
-		Amount:    p.Amount,
-		CreatedAt: p.CreatedAt,
+		ID:              p.ID,
+		Child:           newChildResponse(&p.Child, store),
+		PaidBy:          newUserResponse(&p.PaidBy, store),
+		Amount:          p.Amount,
+		IsClosingRefund: p.IsClosingRefund,
+		CreatedAt:       p.CreatedAt,
 	}
 }
 
 type PayResponse struct {
 	PaymentResponse
-	Change     int64         `json:"change" example:"1500"`
 	PaidAmount int64         `json:"paidAmount" example:"4500"`
 	Status     PaymentStatus `json:"status" enums:"unpaid,partial,paid"`
 }
 
 func NewPayResponse(r *fundraiser.PayResult, store storage.Storage) PayResponse {
 	return PayResponse{
-		PaymentResponse: NewPaymentResponse(&r.Payment, store),
-		Change:          r.Change,
+		PaymentResponse: NewPaymentResponse(&r.PaymentWithPayer, store),
 		PaidAmount:      r.PaidAmount,
 		Status:          paymentStatus(r.PaidAmount, r.Fundraiser.AmountPerChild),
 	}
@@ -198,8 +205,45 @@ type WithdrawResponse struct {
 
 func NewWithdrawResponse(withdrawal *fundraiser.WithdrawResult, store storage.Storage) WithdrawResponse {
 	return WithdrawResponse{
-		PaymentResponse: NewPaymentResponse(&withdrawal.Payment, store),
+		PaymentResponse: NewPaymentResponse(&withdrawal.PaymentWithPayer, store),
 		PaidAmount:      withdrawal.PaidAmount,
 		Status:          paymentStatus(withdrawal.PaidAmount, withdrawal.Fundraiser.AmountPerChild),
+	}
+}
+
+type PayoutRequest struct {
+	Amount int64  `json:"amount" binding:"required,gt=0" example:"3000"`
+	Title  string `json:"title" binding:"required,max=140" example:"Deposit for the theatre"`
+}
+
+type PayoutResponse struct {
+	ID        int64     `json:"id"`
+	Amount    int64     `json:"amount" example:"3000"`
+	Title     string    `json:"title" example:"Deposit for the theatre"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+func NewPayoutResponse(payout *fundraisermodel.Payout) PayoutResponse {
+	return PayoutResponse{
+		ID:        payout.ID,
+		Amount:    payout.Amount,
+		Title:     payout.Transfer.Details,
+		CreatedAt: payout.CreatedAt,
+	}
+}
+
+type ClosingRefundPreviewResponse struct {
+	Child      PersonResponse `json:"child"`
+	PaidBy     PersonResponse `json:"paidBy"`
+	PaidAmount int64          `json:"paidAmount" example:"4000"`
+	Amount     int64          `json:"amount" example:"222"`
+}
+
+func NewClosingRefundPreviewResponse(preview *fundraiser.ClosingRefundPreview, store storage.Storage) ClosingRefundPreviewResponse {
+	return ClosingRefundPreviewResponse{
+		Child:      newChildResponse(&preview.Child, store),
+		PaidBy:     newUserResponse(&preview.PaidBy, store),
+		PaidAmount: preview.PaidAmount,
+		Amount:     preview.Amount,
 	}
 }

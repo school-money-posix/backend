@@ -25,15 +25,15 @@ import (
 )
 
 const (
-	mePath            = "/user/me"
-	uploadURLPath     = "/user/me/avatar/upload-url"
-	uploadedPath      = "/user/me/avatar/uploaded"
-	avatarPath        = "/user/me/avatar"
-	passwordPath      = "/user/me/password"
-	payoutAccountPath = "/user/me/payout-account"
-	testStorageURL    = "https://storage.test/"
-	stagedAvatarKey   = "uploads/avatars/7"
-	currentPassword   = "old-password"
+	mePath              = "/user/me"
+	uploadURLPath       = "/user/me/avatar/upload-url"
+	uploadedPath        = "/user/me/avatar/uploaded"
+	avatarPath          = "/user/me/avatar"
+	passwordPath        = "/user/me/password"
+	externalAccountPath = "/user/me/external-account"
+	testStorageURL      = "https://storage.test/"
+	stagedAvatarKey     = "uploads/avatars/7"
+	currentPassword     = "old-password"
 )
 
 var (
@@ -100,12 +100,12 @@ func (f fakeUsers) SetPasswordHash(_ context.Context, id int64, passwordHash str
 	return nil
 }
 
-func (f fakeUsers) SetPayoutIBAN(_ context.Context, id int64, iban string) (*model.User, error) {
+func (f fakeUsers) SetExternalIBAN(_ context.Context, id int64, iban string) (*model.User, error) {
 	u, ok := f[id]
 	if !ok {
 		return nil, gorm.ErrRecordNotFound
 	}
-	u.PayoutIBAN = &iban
+	u.ExternalIBAN = &iban
 	c := *u
 	return &c, nil
 }
@@ -327,14 +327,14 @@ func assertPassword(t *testing.T, hash, password string, want bool) {
 	}
 }
 
-func TestSetPayoutAccount(t *testing.T) {
+func TestSetExternalAccount(t *testing.T) {
 	users, store := newUsers(nil), &fakeStore{}
-	put := serve(t, users, store, http.MethodPut, payoutAccountPath, `{"iban":"pl61 1090 1014 0000 0712 1981 2874"}`, admin.ID)
+	put := serve(t, users, store, http.MethodPut, externalAccountPath, `{"iban":"pl61 1090 1014 0000 0712 1981 2874"}`, admin.ID)
 	me := serve(t, users, store, http.MethodGet, mePath, "", admin.ID)
 
 	want := map[string]any{
 		"id": 7.0, "firstName": "Ada", "lastName": "Admin", "email": "admin@example.com",
-		"avatarUrl": nil, "payoutIban": "PL61109010140000071219812874", "role": "admin",
+		"avatarUrl": nil, "externalIban": "PL61109010140000071219812874", "role": "admin",
 	}
 	for name, rec := range map[string]*httptest.ResponseRecorder{"put": put, "me": me} {
 		if got := decode[map[string]any](t, rec, http.StatusOK); !maps.Equal(got, want) {
@@ -343,7 +343,7 @@ func TestSetPayoutAccount(t *testing.T) {
 	}
 }
 
-func TestSetPayoutAccountRejected(t *testing.T) {
+func TestSetExternalAccountRejected(t *testing.T) {
 	valid := `{"iban":"PL61109010140000071219812874"}`
 
 	tests := map[string]struct {
@@ -365,13 +365,13 @@ func TestSetPayoutAccountRejected(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			users := newUsers(nil)
-			got := decode[handlers.ErrorResponse](t, serve(t, users, &fakeStore{}, http.MethodPut, payoutAccountPath, tt.body, tt.userID), tt.status)
+			got := decode[handlers.ErrorResponse](t, serve(t, users, &fakeStore{}, http.MethodPut, externalAccountPath, tt.body, tt.userID), tt.status)
 
 			if tt.error != "" && got.Error != tt.error {
 				t.Fatalf("error = %q, want %q", got.Error, tt.error)
 			}
-			if iban := users[admin.ID].PayoutIBAN; iban != nil {
-				t.Fatalf("payout iban = %q, want none", *iban)
+			if iban := users[admin.ID].ExternalIBAN; iban != nil {
+				t.Fatalf("external iban = %q, want none", *iban)
 			}
 		})
 	}

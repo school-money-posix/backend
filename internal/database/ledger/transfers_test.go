@@ -270,7 +270,7 @@ func TestTransfersKeepDetails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Deposit: %v", err)
 	}
-	withdrawal, err := l.Withdraw(t.Context(), anna, 100, "Payout", ledger.WithDetails("PL61 … 2874"))
+	withdrawal, err := l.Withdraw(t.Context(), anna, 100, "External transfer", ledger.WithDetails("PL61 … 2874"))
 	if err != nil {
 		t.Fatalf("Withdraw: %v", err)
 	}

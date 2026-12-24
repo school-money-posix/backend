@@ -2,11 +2,15 @@ package database
 
 import (
 	"school-money-posix/backend/internal/model"
+	"school-money-posix/backend/internal/model/fundraiser"
 
 	"gorm.io/gorm"
 )
 
 func Migrate(db *gorm.DB) error {
+	if err := renamePayoutIBAN(db); err != nil {
+		return err
+	}
 	return db.AutoMigrate(
 		&model.User{},
 		&model.UserBlock{},
@@ -18,7 +22,16 @@ func Migrate(db *gorm.DB) error {
 		&model.Conversation{},
 		&model.Message{},
 		&model.ConversationRead{},
-		&model.Fundraiser{},
-		&model.FundraiserPayment{},
+		&fundraiser.Fundraiser{},
+		&fundraiser.Payment{},
+		&fundraiser.Payout{},
 	)
+}
+
+func renamePayoutIBAN(db *gorm.DB) error {
+	migrator := db.Migrator()
+	if !migrator.HasColumn(&model.User{}, "payout_iban") || migrator.HasColumn(&model.User{}, "external_iban") {
+		return nil
+	}
+	return migrator.RenameColumn(&model.User{}, "payout_iban", "external_iban")
 }

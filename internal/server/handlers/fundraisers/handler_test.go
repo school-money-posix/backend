@@ -15,6 +15,7 @@ import (
 	"school-money-posix/backend/internal/database/fundraiser"
 	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/model"
+	fundraisermodel "school-money-posix/backend/internal/model/fundraiser"
 	"school-money-posix/backend/internal/server/cookies"
 	"school-money-posix/backend/internal/server/middleware"
 	"school-money-posix/backend/internal/storage"
@@ -56,19 +57,27 @@ type fakeFundraisers struct {
 	children    []fundraiser.Child
 	payment     *fundraiser.PayResult
 	paid        []fundraiser.PayParams
-	payments    []fundraiser.Payment
+	payments    []fundraiser.PaymentWithPayer
 	withdrawErr error
 	withdrawal  *fundraiser.WithdrawResult
 	withdrawn   []fundraiser.WithdrawParams
-	fundraisers map[int64]*model.Fundraiser
+	payoutErr   error
+	payout      *fundraisermodel.Payout
+	paidOut     []fundraiser.PayoutParams
+	returned    []fundraiser.PayoutParams
+	payouts     []fundraisermodel.Payout
+	closeErr    error
+	previewErr  error
+	previews    []fundraiser.ClosingRefundPreview
+	fundraisers map[int64]*fundraisermodel.Fundraiser
 	nextID      int64
 }
 
 func newFundraisers() *fakeFundraisers {
-	return &fakeFundraisers{fundraisers: map[int64]*model.Fundraiser{}}
+	return &fakeFundraisers{fundraisers: map[int64]*fundraisermodel.Fundraiser{}}
 }
 
-func (f *fakeFundraisers) Create(_ context.Context, fr model.Fundraiser) (*model.Fundraiser, error) {
+func (f *fakeFundraisers) Create(_ context.Context, fr fundraisermodel.Fundraiser) (*fundraisermodel.Fundraiser, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -82,8 +91,8 @@ func (f *fakeFundraisers) Create(_ context.Context, fr model.Fundraiser) (*model
 	return &cp, nil
 }
 
-func (f *fakeFundraisers) add() *model.Fundraiser {
-	created, _ := f.Create(context.Background(), model.Fundraiser{
+func (f *fakeFundraisers) add() *fundraisermodel.Fundraiser {
+	created, _ := f.Create(context.Background(), fundraisermodel.Fundraiser{
 		ClassID:        class3B.ID,
 		Goal:           "Theatre trip",
 		Description:    "Tickets and the bus",
@@ -94,11 +103,11 @@ func (f *fakeFundraisers) add() *model.Fundraiser {
 	return f.fundraisers[created.ID]
 }
 
-func (f *fakeFundraisers) ListForUser(_ context.Context, userID int64) ([]model.Fundraiser, error) {
+func (f *fakeFundraisers) ListForUser(_ context.Context, userID int64) ([]fundraisermodel.Fundraiser, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	var out []model.Fundraiser
+	var out []fundraisermodel.Fundraiser
 	for id := f.nextID; id >= 1; id-- {
 		if fr, ok := f.fundraisers[id]; ok && userID != outsiderID {
 			out = append(out, *fr)
@@ -107,7 +116,7 @@ func (f *fakeFundraisers) ListForUser(_ context.Context, userID int64) ([]model.
 	return out, nil
 }
 
-func (f *fakeFundraisers) GetForUser(_ context.Context, id, userID int64) (*model.Fundraiser, error) {
+func (f *fakeFundraisers) GetForUser(_ context.Context, id, userID int64) (*fundraisermodel.Fundraiser, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -119,7 +128,7 @@ func (f *fakeFundraisers) GetForUser(_ context.Context, id, userID int64) (*mode
 	return &cp, nil
 }
 
-func (f *fakeFundraisers) Update(_ context.Context, id int64, details model.Fundraiser) (*model.Fundraiser, error) {
+func (f *fakeFundraisers) Update(_ context.Context, id int64, details fundraisermodel.Fundraiser) (*fundraisermodel.Fundraiser, error) {
 	if f.updateErr != nil {
 		return nil, f.updateErr
 	}
@@ -155,7 +164,7 @@ func (f *fakeFundraisers) Pay(_ context.Context, params fundraiser.PayParams) (*
 	return f.payment, nil
 }
 
-func (f *fakeFundraisers) ListPayments(_ context.Context, id int64) ([]fundraiser.Payment, error) {
+func (f *fakeFundraisers) ListPayments(_ context.Context, id int64) ([]fundraiser.PaymentWithPayer, error) {
 	return f.payments, f.err
 }
 
@@ -165,6 +174,39 @@ func (f *fakeFundraisers) Withdraw(_ context.Context, params fundraiser.Withdraw
 	}
 	f.withdrawn = append(f.withdrawn, params)
 	return f.withdrawal, nil
+}
+
+func (f *fakeFundraisers) CreatePayout(_ context.Context, params fundraiser.PayoutParams) (*fundraisermodel.Payout, error) {
+	if f.payoutErr != nil {
+		return nil, f.payoutErr
+	}
+	f.paidOut = append(f.paidOut, params)
+	return f.payout, nil
+}
+
+func (f *fakeFundraisers) CreateReturn(_ context.Context, params fundraiser.PayoutParams) (*fundraisermodel.Payout, error) {
+	if f.payoutErr != nil {
+		return nil, f.payoutErr
+	}
+	f.returned = append(f.returned, params)
+	return f.payout, nil
+}
+
+func (f *fakeFundraisers) ListPayouts(_ context.Context, id int64) ([]fundraisermodel.Payout, error) {
+	return f.payouts, f.err
+}
+
+func (f *fakeFundraisers) Close(_ context.Context, id int64) (*fundraisermodel.Fundraiser, error) {
+	if f.closeErr != nil {
+		return nil, f.closeErr
+	}
+	closed := f.fundraisers[id]
+	closed.ClosedAt = &paidAt
+	return closed, nil
+}
+
+func (f *fakeFundraisers) PreviewClosingRefunds(_ context.Context, id int64) ([]fundraiser.ClosingRefundPreview, error) {
+	return f.previews, f.previewErr
 }
 
 type fakeClasses struct{}
@@ -255,8 +297,8 @@ func theatreTrip(id float64, isTreasurer bool) map[string]any {
 		"id": id, "class": map[string]any{"id": 1.0, "name": "3B"},
 		"goal": "Theatre trip", "description": "Tickets and the bus", "logoUrl": nil,
 		"startDate": "2027-01-10", "endDate": "2027-01-31", "amountPerChild": 4500.0,
-		"childrenCount": 0.0, "targetAmount": 0.0, "collectedAmount": 0.0,
-		"iban": testIBAN, "balance": 0.0, "isTreasurer": isTreasurer,
+		"childrenCount": 0.0, "targetAmount": 0.0, "collectedAmount": 0.0, "paidOutAmount": 0.0,
+		"iban": testIBAN, "balance": 0.0, "closedAt": nil, "isTreasurer": isTreasurer,
 	}
 }
 
@@ -334,7 +376,7 @@ func TestGetFundraiserWithPaymentsOfChildren(t *testing.T) {
 	fundraisers.children = []fundraiser.Child{
 		{Child: model.Child{ID: 11, FirstName: "Ola", LastName: "Kowalska"}, PaidAmount: 3500},
 		{Child: model.Child{ID: 12, FirstName: "Jan", LastName: "Nowak"}, PaidAmount: 0},
-		{Child: model.Child{ID: 13, FirstName: "Zuza", LastName: "Wójcik", AvatarID: &childAvatar}, PaidAmount: 4500},
+		{Child: model.Child{ID: 13, FirstName: "Zuza", LastName: "Wójcik", AvatarID: &childAvatar}, PaidAmount: 4500, HasLeft: true},
 	}
 
 	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodGet, fundraisersPath+"/1", "", parentID), http.StatusOK)
@@ -343,9 +385,9 @@ func TestGetFundraiserWithPaymentsOfChildren(t *testing.T) {
 	want["logoUrl"] = testStorageURL + "avatars/logo"
 	want["childrenCount"], want["targetAmount"], want["collectedAmount"], want["balance"] = 3.0, 13500.0, 8000.0, 6000.0
 	want["children"] = []any{
-		map[string]any{"id": 11.0, "firstName": "Ola", "lastName": "Kowalska", "avatarUrl": nil, "paidAmount": 3500.0, "status": "partial"},
-		map[string]any{"id": 12.0, "firstName": "Jan", "lastName": "Nowak", "avatarUrl": nil, "paidAmount": 0.0, "status": "unpaid"},
-		map[string]any{"id": 13.0, "firstName": "Zuza", "lastName": "Wójcik", "avatarUrl": testStorageURL + "avatars/" + childAvatar, "paidAmount": 4500.0, "status": "paid"},
+		map[string]any{"id": 11.0, "firstName": "Ola", "lastName": "Kowalska", "avatarUrl": nil, "paidAmount": 3500.0, "status": "partial", "hasLeft": false},
+		map[string]any{"id": 12.0, "firstName": "Jan", "lastName": "Nowak", "avatarUrl": nil, "paidAmount": 0.0, "status": "unpaid", "hasLeft": false},
+		map[string]any{"id": 13.0, "firstName": "Zuza", "lastName": "Wójcik", "avatarUrl": testStorageURL + "avatars/" + childAvatar, "paidAmount": 4500.0, "status": "paid", "hasLeft": true},
 	}
 	assertJSON(t, got, want)
 }
@@ -438,6 +480,7 @@ func TestFundraisersInternalError(t *testing.T) {
 		"pay":           {http.MethodPost, paymentsPath, validPayment},
 		"list payments": {http.MethodGet, paymentsPath, ""},
 		"withdraw":      {http.MethodPost, withdrawPath, ""},
+		"list payouts":  {http.MethodGet, payoutsPath, ""},
 	}
 
 	for name, tt := range tests {
@@ -564,25 +607,24 @@ func TestPayForChild(t *testing.T) {
 	fundraisers := newFundraisers()
 	fr := fundraisers.add()
 	fundraisers.payment = &fundraiser.PayResult{
-		Payment: fundraiser.Payment{
-			FundraiserPayment: model.FundraiserPayment{ID: 31, Fundraiser: *fr, Child: child, Amount: 3500, CreatedAt: paidAt},
-			PaidBy:            parent,
+		PaymentWithPayer: fundraiser.PaymentWithPayer{
+			Payment: fundraisermodel.Payment{ID: 31, Fundraiser: *fr, Child: child, Amount: 3500, CreatedAt: paidAt},
+			PaidBy:  parent,
 		},
-		Change:     1500,
 		PaidAmount: 4500,
 	}
 
 	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodPost, paymentsPath, validPayment, parentID), http.StatusCreated)
 
 	want := map[string]any{
-		"id":         31.0,
-		"child":      map[string]any{"id": 11.0, "firstName": "Ola", "lastName": "Nowak", "avatarUrl": nil},
-		"paidBy":     map[string]any{"id": 2.0, "firstName": "Piotr", "lastName": "Nowak", "avatarUrl": nil},
-		"amount":     3500.0,
-		"createdAt":  "2027-01-12T09:00:00Z",
-		"change":     1500.0,
-		"paidAmount": 4500.0,
-		"status":     "paid",
+		"id":              31.0,
+		"child":           map[string]any{"id": 11.0, "firstName": "Ola", "lastName": "Nowak", "avatarUrl": nil},
+		"paidBy":          map[string]any{"id": 2.0, "firstName": "Piotr", "lastName": "Nowak", "avatarUrl": nil},
+		"amount":          3500.0,
+		"isClosingRefund": false,
+		"createdAt":       "2027-01-12T09:00:00Z",
+		"paidAmount":      4500.0,
+		"status":          "paid",
 	}
 	assertJSON(t, got, want)
 	if len(fundraisers.paid) != 1 {
@@ -598,16 +640,16 @@ func TestPayPartOfTheAmount(t *testing.T) {
 	fundraisers := newFundraisers()
 	fr := fundraisers.add()
 	fundraisers.payment = &fundraiser.PayResult{
-		Payment: fundraiser.Payment{
-			FundraiserPayment: model.FundraiserPayment{ID: 31, Fundraiser: *fr, Child: child, Amount: 1000, CreatedAt: paidAt},
-			PaidBy:            treasurer,
+		PaymentWithPayer: fundraiser.PaymentWithPayer{
+			Payment: fundraisermodel.Payment{ID: 31, Fundraiser: *fr, Child: child, Amount: 1000, CreatedAt: paidAt},
+			PaidBy:  treasurer,
 		},
 		PaidAmount: 1000,
 	}
 
 	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodPost, paymentsPath, `{"childId":11,"amount":1000}`, treasurerID), http.StatusCreated)
-	if got["status"] != "partial" || got["change"] != 0.0 || got["paidAmount"] != 1000.0 {
-		t.Fatalf("payment = %v, want a partial payment of 1000 without change", got)
+	if got["status"] != "partial" || got["paidAmount"] != 1000.0 {
+		t.Fatalf("payment = %v, want a partial payment of 1000", got)
 	}
 }
 
@@ -626,6 +668,7 @@ func TestPayRejected(t *testing.T) {
 		"too much":           {paymentsPath, `{"childId":11,"amount":10000001}`, parentID, nil, http.StatusBadRequest, ""},
 		"child not in class": {paymentsPath, validPayment, parentID, fundraiser.ErrChildNotInClass, http.StatusNotFound, "child not found"},
 		"already paid":       {paymentsPath, validPayment, parentID, fundraiser.ErrAlreadyPaid, http.StatusConflict, "child has already paid the whole amount"},
+		"overpayment":        {paymentsPath, validPayment, parentID, fundraiser.ErrOverpayment, http.StatusConflict, "amount is more than the child still has to pay"},
 		"insufficient funds": {paymentsPath, validPayment, parentID, ledger.ErrInsufficientFunds, http.StatusUnprocessableEntity, "insufficient funds"},
 		"deleted meanwhile":  {paymentsPath, validPayment, parentID, gorm.ErrRecordNotFound, http.StatusNotFound, "fundraiser not found"},
 		"database down":      {paymentsPath, validPayment, parentID, errors.New("database is down"), http.StatusInternalServerError, "internal server error"},
@@ -654,10 +697,10 @@ func TestPayRejected(t *testing.T) {
 func TestListPayments(t *testing.T) {
 	fundraisers := newFundraisers()
 	fundraisers.add()
-	fundraisers.payments = []fundraiser.Payment{
-		{FundraiserPayment: model.FundraiserPayment{ID: 33, Child: child, Amount: -500, CreatedAt: paidAt.Add(2 * time.Hour)}, PaidBy: parent},
-		{FundraiserPayment: model.FundraiserPayment{ID: 32, Child: child, Amount: 1000, CreatedAt: paidAt.Add(time.Hour)}, PaidBy: treasurer},
-		{FundraiserPayment: model.FundraiserPayment{ID: 31, Child: child, Amount: 3500, CreatedAt: paidAt}, PaidBy: parent},
+	fundraisers.payments = []fundraiser.PaymentWithPayer{
+		{Payment: fundraisermodel.Payment{ID: 33, Child: child, Amount: -500, IsClosingRefund: true, CreatedAt: paidAt.Add(2 * time.Hour)}, PaidBy: parent},
+		{Payment: fundraisermodel.Payment{ID: 32, Child: child, Amount: 1000, CreatedAt: paidAt.Add(time.Hour)}, PaidBy: treasurer},
+		{Payment: fundraisermodel.Payment{ID: 31, Child: child, Amount: 3500, CreatedAt: paidAt}, PaidBy: parent},
 	}
 
 	got := decode[[]map[string]any](t, serve(t, fundraisers, http.MethodGet, paymentsPath, "", parentID), http.StatusOK)
@@ -665,25 +708,28 @@ func TestListPayments(t *testing.T) {
 	childJSON := map[string]any{"id": 11.0, "firstName": "Ola", "lastName": "Nowak", "avatarUrl": nil}
 	want := []map[string]any{
 		{
-			"id":        33.0,
-			"child":     childJSON,
-			"paidBy":    map[string]any{"id": 2.0, "firstName": "Piotr", "lastName": "Nowak", "avatarUrl": nil},
-			"amount":    -500.0,
-			"createdAt": "2027-01-12T11:00:00Z",
+			"id":              33.0,
+			"child":           childJSON,
+			"paidBy":          map[string]any{"id": 2.0, "firstName": "Piotr", "lastName": "Nowak", "avatarUrl": nil},
+			"amount":          -500.0,
+			"isClosingRefund": true,
+			"createdAt":       "2027-01-12T11:00:00Z",
 		},
 		{
-			"id":        32.0,
-			"child":     childJSON,
-			"paidBy":    map[string]any{"id": 1.0, "firstName": "Anna", "lastName": "Kowalska", "avatarUrl": testStorageURL + "avatars/" + treasurerAvatar},
-			"amount":    1000.0,
-			"createdAt": "2027-01-12T10:00:00Z",
+			"id":              32.0,
+			"child":           childJSON,
+			"paidBy":          map[string]any{"id": 1.0, "firstName": "Anna", "lastName": "Kowalska", "avatarUrl": testStorageURL + "avatars/" + treasurerAvatar},
+			"amount":          1000.0,
+			"isClosingRefund": false,
+			"createdAt":       "2027-01-12T10:00:00Z",
 		},
 		{
-			"id":        31.0,
-			"child":     childJSON,
-			"paidBy":    map[string]any{"id": 2.0, "firstName": "Piotr", "lastName": "Nowak", "avatarUrl": nil},
-			"amount":    3500.0,
-			"createdAt": "2027-01-12T09:00:00Z",
+			"id":              31.0,
+			"child":           childJSON,
+			"paidBy":          map[string]any{"id": 2.0, "firstName": "Piotr", "lastName": "Nowak", "avatarUrl": nil},
+			"amount":          3500.0,
+			"isClosingRefund": false,
+			"createdAt":       "2027-01-12T09:00:00Z",
 		},
 	}
 	assertJSON(t, got, want)
@@ -703,10 +749,10 @@ func TestListPaymentsRejected(t *testing.T) {
 
 func withdrawalOf(amount, paidAmount int64) *fundraiser.WithdrawResult {
 	return &fundraiser.WithdrawResult{
-		Payment: fundraiser.Payment{
-			FundraiserPayment: model.FundraiserPayment{
+		PaymentWithPayer: fundraiser.PaymentWithPayer{
+			Payment: fundraisermodel.Payment{
 				ID:         34,
-				Fundraiser: model.Fundraiser{ID: 1, AmountPerChild: 4500},
+				Fundraiser: fundraisermodel.Fundraiser{ID: 1, AmountPerChild: 4500},
 				Child:      child,
 				Amount:     amount,
 				CreatedAt:  paidAt,
@@ -725,13 +771,14 @@ func TestWithdrawPaymentsForChild(t *testing.T) {
 	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodPost, withdrawPath, "", parentID), http.StatusCreated)
 
 	want := map[string]any{
-		"id":         34.0,
-		"child":      map[string]any{"id": 11.0, "firstName": "Ola", "lastName": "Nowak", "avatarUrl": nil},
-		"paidBy":     map[string]any{"id": 2.0, "firstName": "Piotr", "lastName": "Nowak", "avatarUrl": nil},
-		"amount":     -3500.0,
-		"createdAt":  "2027-01-12T09:00:00Z",
-		"paidAmount": 1000.0,
-		"status":     "partial",
+		"id":              34.0,
+		"child":           map[string]any{"id": 11.0, "firstName": "Ola", "lastName": "Nowak", "avatarUrl": nil},
+		"paidBy":          map[string]any{"id": 2.0, "firstName": "Piotr", "lastName": "Nowak", "avatarUrl": nil},
+		"amount":          -3500.0,
+		"isClosingRefund": false,
+		"createdAt":       "2027-01-12T09:00:00Z",
+		"paidAmount":      1000.0,
+		"status":          "partial",
 	}
 	assertJSON(t, got, want)
 	wantParams := []fundraiser.WithdrawParams{{FundraiserID: 1, ChildID: child.ID, PaidByID: parentID}}
@@ -772,14 +819,14 @@ func TestWithdrawRejected(t *testing.T) {
 		status      int
 		message     string
 	}{
-		"nothing to withdraw":      {withdrawPath, parentID, fundraiser.ErrNothingToWithdraw, http.StatusConflict, "nothing to withdraw for the child"},
-		"fundraiser account short": {withdrawPath, parentID, ledger.ErrInsufficientFunds, http.StatusUnprocessableEntity, "not enough money in the fundraiser account"},
-		"deleted meanwhile":        {withdrawPath, parentID, gorm.ErrRecordNotFound, http.StatusNotFound, "fundraiser not found"},
-		"database down":            {withdrawPath, parentID, errors.New("database is down"), http.StatusInternalServerError, "internal server error"},
-		"invalid child id":         {fundraisersPath + "/1/children/abc/withdraw", parentID, nil, http.StatusNotFound, "child not found"},
-		"not a member":             {withdrawPath, outsiderID, nil, http.StatusNotFound, "fundraiser not found"},
-		"missing fundraiser":       {fundraisersPath + "/99/children/11/withdraw", parentID, nil, http.StatusNotFound, "fundraiser not found"},
-		"unauthorized":             {withdrawPath, 0, nil, http.StatusUnauthorized, ""},
+		"nothing to withdraw": {withdrawPath, parentID, fundraiser.ErrNothingToWithdraw, http.StatusConflict, "nothing to withdraw for the child"},
+		"money paid out":      {withdrawPath, parentID, fundraiser.ErrMoneyPaidOut, http.StatusConflict, "cannot withdraw while money is paid out of the fundraiser"},
+		"deleted meanwhile":   {withdrawPath, parentID, gorm.ErrRecordNotFound, http.StatusNotFound, "fundraiser not found"},
+		"database down":       {withdrawPath, parentID, errors.New("database is down"), http.StatusInternalServerError, "internal server error"},
+		"invalid child id":    {fundraisersPath + "/1/children/abc/withdraw", parentID, nil, http.StatusNotFound, "child not found"},
+		"not a member":        {withdrawPath, outsiderID, nil, http.StatusNotFound, "fundraiser not found"},
+		"missing fundraiser":  {fundraisersPath + "/99/children/11/withdraw", parentID, nil, http.StatusNotFound, "fundraiser not found"},
+		"unauthorized":        {withdrawPath, 0, nil, http.StatusUnauthorized, ""},
 	}
 
 	for name, test := range tests {

@@ -106,21 +106,21 @@ func TestSetPasswordHashOfMissingUser(t *testing.T) {
 	}
 }
 
-func TestSetPayoutIBANReplacesThePreviousOne(t *testing.T) {
+func TestSetExternalIBANReplacesThePreviousOne(t *testing.T) {
 	repo := user.NewUserRepository(dbtest.DB(t))
 	ann, ben := createUser(t, repo), createUser(t, repo)
-	if ann.PayoutIBAN != nil {
-		t.Fatalf("new User payout IBAN = %q, want none", *ann.PayoutIBAN)
+	if ann.ExternalIBAN != nil {
+		t.Fatalf("new User external IBAN = %q, want none", *ann.ExternalIBAN)
 	}
 
 	want := *ann
 	for _, iban := range []string{"PL61109010140000071219812874", "PL27114020040000300201355387"} {
-		updated, err := repo.SetPayoutIBAN(t.Context(), ann.ID, iban)
+		updated, err := repo.SetExternalIBAN(t.Context(), ann.ID, iban)
 		if err != nil {
-			t.Fatalf("SetPayoutIBAN: %v", err)
+			t.Fatalf("SetExternalIBAN: %v", err)
 		}
-		want.PayoutIBAN = &iban
-		assertUser(t, "SetPayoutIBAN", updated, want)
+		want.ExternalIBAN = &iban
+		assertUser(t, "SetExternalIBAN", updated, want)
 	}
 
 	for _, u := range []model.User{want, *ben} {
@@ -128,15 +128,15 @@ func TestSetPayoutIBANReplacesThePreviousOne(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetByID: %v", err)
 		}
-		assertUser(t, "GetByID after SetPayoutIBAN", got, u)
+		assertUser(t, "GetByID after SetExternalIBAN", got, u)
 	}
 }
 
-func TestSetPayoutIBANOfMissingUser(t *testing.T) {
+func TestSetExternalIBANOfMissingUser(t *testing.T) {
 	repo := user.NewUserRepository(dbtest.DB(t))
 
-	if _, err := repo.SetPayoutIBAN(t.Context(), 999, "PL61109010140000071219812874"); !errors.Is(err, gorm.ErrRecordNotFound) {
-		t.Fatalf("SetPayoutIBAN on missing User error = %v, want %v", err, gorm.ErrRecordNotFound)
+	if _, err := repo.SetExternalIBAN(t.Context(), 999, "PL61109010140000071219812874"); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("SetExternalIBAN on missing User error = %v, want %v", err, gorm.ErrRecordNotFound)
 	}
 }
 

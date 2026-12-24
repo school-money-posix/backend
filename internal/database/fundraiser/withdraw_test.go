@@ -8,8 +8,8 @@ import (
 	"school-money-posix/backend/internal/database/class"
 	"school-money-posix/backend/internal/database/dbtest"
 	"school-money-posix/backend/internal/database/fundraiser"
-	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/model"
+	fundraisermodel "school-money-posix/backend/internal/model/fundraiser"
 
 	"gorm.io/gorm"
 )
@@ -17,13 +17,14 @@ import (
 const walletBalance = 10000
 
 type withdrawalSetup struct {
-	db          *gorm.DB
-	repo        fundraiser.FundraiserRepository
-	trip        *model.Fundraiser
-	childID     int64
-	parent      *model.User
-	otherParent *model.User
-	treasurer   *model.User
+	db           *gorm.DB
+	repo         fundraiser.FundraiserRepository
+	trip         *fundraisermodel.Fundraiser
+	childID      int64
+	otherChildID int64
+	parent       *model.User
+	otherParent  *model.User
+	treasurer    *model.User
 }
 
 func setUpWithdrawal(t *testing.T) withdrawalSetup {
@@ -39,13 +40,14 @@ func setUpWithdrawal(t *testing.T) withdrawalSetup {
 	otherChildID := createChild(t, db, otherParent.ID, "Ben")
 	joinClass(t, db, otherChildID, trip.ClassID, otherParent.ID, &startDate)
 	return withdrawalSetup{
-		db:          db,
-		repo:        repo,
-		trip:        trip,
-		childID:     childID,
-		parent:      parent,
-		otherParent: otherParent,
-		treasurer:   treasurer,
+		db:           db,
+		repo:         repo,
+		trip:         trip,
+		childID:      childID,
+		otherChildID: otherChildID,
+		parent:       parent,
+		otherParent:  otherParent,
+		treasurer:    treasurer,
 	}
 }
 
@@ -75,33 +77,11 @@ func (setup withdrawalSetup) mustWithdraw(t *testing.T, payer *model.User) *fund
 	return withdrawal
 }
 
-func (setup withdrawalSetup) changeAmountPerChild(t *testing.T, amount int64) {
-	t.Helper()
-	_, err := setup.repo.Update(t.Context(), setup.trip.ID, newFundraiser(setup.trip.ClassID, amount))
-	if err != nil {
-		t.Fatalf("Update: %v", err)
-	}
-}
-
 func (setup withdrawalSetup) removeChildFromClass(t *testing.T) {
 	t.Helper()
 	err := class.NewClassRepository(setup.db).RemoveChild(t.Context(), setup.trip.ClassID, setup.childID)
 	if err != nil {
 		t.Fatalf("RemoveChild: %v", err)
-	}
-}
-
-func (setup withdrawalSetup) transfer(t *testing.T, fromAccountID, toAccountID, amount int64) {
-	t.Helper()
-	_, err := ledger.New(setup.db).Transfer(t.Context(), ledger.TransferParams{
-		FromAccountID: fromAccountID,
-		ToAccountID:   toAccountID,
-		Amount:        amount,
-		Kind:          model.TransferKindTransfer,
-		Title:         "Theatre deposit",
-	})
-	if err != nil {
-		t.Fatalf("Transfer: %v", err)
 	}
 }
 
@@ -190,36 +170,6 @@ func TestWithdrawLeavesTheMoneyOfOtherParents(t *testing.T) {
 	setup.assertFundraiserAccount(t, 0)
 }
 
-func TestWithdrawAfterRefundGivesBackWhatIsLeft(t *testing.T) {
-	setup := setUpWithdrawal(t)
-	setup.pay(t, setup.parent, 2000)
-	setup.pay(t, setup.otherParent, 2500)
-	setup.changeAmountPerChild(t, 3000)
-
-	withdrawal := setup.mustWithdraw(t, setup.parent)
-
-	if withdrawal.Amount != -1333 || withdrawal.PaidAmount != 1667 {
-		t.Fatalf("Withdraw = %d with %d still paid, want -1333 with 1667 still paid", withdrawal.Amount, withdrawal.PaidAmount)
-	}
-	setup.assertWallet(t, setup.parent, walletBalance)
-	setup.assertWallet(t, setup.otherParent, walletBalance-1667)
-	setup.assertFundraiserAccount(t, 1667)
-}
-
-func TestLoweringAmountAfterWithdrawalRefundsOnlyWhoStillPaid(t *testing.T) {
-	setup := setUpWithdrawal(t)
-	setup.pay(t, setup.parent, 2000)
-	setup.pay(t, setup.otherParent, 2500)
-	setup.mustWithdraw(t, setup.parent)
-
-	setup.changeAmountPerChild(t, 2000)
-
-	setup.assertWallet(t, setup.parent, walletBalance)
-	setup.assertWallet(t, setup.otherParent, walletBalance-2000)
-	setup.assertFundraiserAccount(t, 2000)
-	setup.assertPaymentRows(t, 4)
-}
-
 func TestRemovingChildAfterWithdrawalRefundsOnlyWhoStillPaid(t *testing.T) {
 	setup := setUpWithdrawal(t)
 	setup.pay(t, setup.parent, 2000)
@@ -269,19 +219,19 @@ func TestWithdrawWhenTheParentHasNothingLeft(t *testing.T) {
 func TestWithdrawWaitsForPaidOutMoneyToComeBack(t *testing.T) {
 	setup := setUpWithdrawal(t)
 	setup.pay(t, setup.parent, 4500)
-	treasurerWallet := *setup.treasurer.WalletAccountID
-	setup.transfer(t, setup.trip.AccountID, treasurerWallet, 4000)
+	setup.payFor(t, setup.otherChildID, setup.otherParent, 2000)
+	setup.payOut(t, 2000)
 
 	_, err := setup.withdraw(t, setup.parent)
 
-	if !errors.Is(err, ledger.ErrInsufficientFunds) {
-		t.Fatalf("Withdraw error = %v, want %v", err, ledger.ErrInsufficientFunds)
+	if !errors.Is(err, fundraiser.ErrMoneyPaidOut) {
+		t.Fatalf("Withdraw error = %v, want %v", err, fundraiser.ErrMoneyPaidOut)
 	}
 	setup.assertWallet(t, setup.parent, walletBalance-4500)
-	setup.assertFundraiserAccount(t, 500)
-	setup.assertPaymentRows(t, 1)
+	setup.assertFundraiserAccount(t, 4500)
+	setup.assertPaymentRows(t, 2)
 
-	setup.transfer(t, treasurerWallet, setup.trip.AccountID, 4000)
+	setup.returnMoney(t, 2000)
 
 	withdrawal := setup.mustWithdraw(t, setup.parent)
 
@@ -289,8 +239,7 @@ func TestWithdrawWaitsForPaidOutMoneyToComeBack(t *testing.T) {
 		t.Fatalf("withdrawn amount after the money came back = %d, want -4500", withdrawal.Amount)
 	}
 	setup.assertWallet(t, setup.parent, walletBalance)
-	setup.assertWallet(t, setup.treasurer, walletBalance)
-	setup.assertFundraiserAccount(t, 0)
+	setup.assertFundraiserAccount(t, 2000)
 }
 
 func TestWithdrawFromMissingFundraiser(t *testing.T) {

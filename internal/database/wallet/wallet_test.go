@@ -97,24 +97,24 @@ func TestGetUnknownUser(t *testing.T) {
 	}
 }
 
-func TestDepositAndWithdrawToPayoutAccount(t *testing.T) {
+func TestDepositAndTransferToExternalAccount(t *testing.T) {
 	db := dbtest.DB(t)
 	w := wallet.NewWalletRepository(db)
 	anna := newUser(t, db, "anna@example.com")
-	setPayoutIBAN(t, db, anna)
+	setExternalIBAN(t, db, anna)
 
 	if _, err := w.Deposit(t.Context(), anna, 10000, "Top-up with BLIK", ""); err != nil {
 		t.Fatalf("Deposit: %v", err)
 	}
-	transfer, err := w.WithdrawToPayoutAccount(t.Context(), anna, 2500, "Wypłata")
+	transfer, err := w.TransferToExternalAccount(t.Context(), anna, 2500, "Wypłata")
 	if err != nil {
-		t.Fatalf("WithdrawToPayoutAccount: %v", err)
+		t.Fatalf("TransferToExternalAccount: %v", err)
 	}
 	if transfer.Details != "PL61 … 2874" {
-		t.Fatalf("withdrawal details = %q, want the masked payout IBAN", transfer.Details)
+		t.Fatalf("withdrawal details = %q, want the masked external IBAN", transfer.Details)
 	}
 	if transfer.Kind != model.TransferKindWithdrawal || transfer.Amount != 2500 {
-		t.Fatalf("WithdrawToPayoutAccount = %+v, want a withdrawal of 2500", transfer)
+		t.Fatalf("TransferToExternalAccount = %+v, want a withdrawal of 2500", transfer)
 	}
 
 	account, err := w.Get(t.Context(), anna)
@@ -126,7 +126,7 @@ func TestDepositAndWithdrawToPayoutAccount(t *testing.T) {
 	}
 }
 
-func TestWithdrawToPayoutAccountRejected(t *testing.T) {
+func TestTransferToExternalAccountRejected(t *testing.T) {
 	db := dbtest.DB(t)
 	w := wallet.NewWalletRepository(db)
 	anna := newUser(t, db, "anna@example.com")
@@ -134,12 +134,12 @@ func TestWithdrawToPayoutAccountRejected(t *testing.T) {
 		t.Fatalf("Deposit: %v", err)
 	}
 
-	if _, err := w.WithdrawToPayoutAccount(t.Context(), anna, 500, "x"); !errors.Is(err, wallet.ErrNoPayoutAccount) {
-		t.Fatalf("without a payout account error = %v, want %v", err, wallet.ErrNoPayoutAccount)
+	if _, err := w.TransferToExternalAccount(t.Context(), anna, 500, "x"); !errors.Is(err, wallet.ErrNoExternalAccount) {
+		t.Fatalf("without an external account error = %v, want %v", err, wallet.ErrNoExternalAccount)
 	}
 
-	setPayoutIBAN(t, db, anna)
-	if _, err := w.WithdrawToPayoutAccount(t.Context(), anna, 1001, "x"); !errors.Is(err, ledger.ErrInsufficientFunds) {
+	setExternalIBAN(t, db, anna)
+	if _, err := w.TransferToExternalAccount(t.Context(), anna, 1001, "x"); !errors.Is(err, ledger.ErrInsufficientFunds) {
 		t.Fatalf("overdraw error = %v, want %v", err, ledger.ErrInsufficientFunds)
 	}
 
@@ -157,15 +157,15 @@ func TestListTransactions(t *testing.T) {
 	w := wallet.NewWalletRepository(db)
 	anna := newUser(t, db, "anna@example.com")
 	piotr := newUser(t, db, "piotr@example.com")
-	setPayoutIBAN(t, db, anna)
+	setExternalIBAN(t, db, anna)
 
 	for _, title := range []string{"one", "two", "three"} {
 		if _, err := w.Deposit(t.Context(), anna, 1000, title, ""); err != nil {
 			t.Fatalf("Deposit: %v", err)
 		}
 	}
-	if _, err := w.WithdrawToPayoutAccount(t.Context(), anna, 100, "four"); err != nil {
-		t.Fatalf("WithdrawToPayoutAccount: %v", err)
+	if _, err := w.TransferToExternalAccount(t.Context(), anna, 100, "four"); err != nil {
+		t.Fatalf("TransferToExternalAccount: %v", err)
 	}
 	if _, err := w.Deposit(t.Context(), piotr, 5000, "other wallet", ""); err != nil {
 		t.Fatalf("Deposit for another user: %v", err)
@@ -216,9 +216,9 @@ func newUser(t *testing.T, db *gorm.DB, email string) int64 {
 	return u.ID
 }
 
-func setPayoutIBAN(t *testing.T, db *gorm.DB, userID int64) {
+func setExternalIBAN(t *testing.T, db *gorm.DB, userID int64) {
 	t.Helper()
-	if _, err := user.NewUserRepository(db).SetPayoutIBAN(t.Context(), userID, "PL61109010140000071219812874"); err != nil {
-		t.Fatalf("set payout iban: %v", err)
+	if _, err := user.NewUserRepository(db).SetExternalIBAN(t.Context(), userID, "PL61109010140000071219812874"); err != nil {
+		t.Fatalf("set external iban: %v", err)
 	}
 }
