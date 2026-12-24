@@ -82,7 +82,7 @@ New messages and unread counts are pushed over WebSockets, one socket per conver
 
 A fundraiser belongs to a class and only its treasurer creates and edits it. `POST /fundraisers` takes the `classId`, a `goal` (what the money is for, up to 100 characters), a `description` (up to 1000 characters), a `startDate` and an `endDate` (`YYYY-MM-DD`, the end not before the start) and an `amountPerChild` in grosze. A member of the class who isn't the treasurer gets `403`, anyone else `404`. Every fundraiser gets its own ledger account with an IBAN, opened in the same transaction.
 
-There is no financial target to set: every child owes `amountPerChild`, so `targetAmount` is `amountPerChild` times the approved children of the class (`childrenCount`) and changes when children join or leave. `collectedAmount` is the sum of all payments and refunds and `balance` is what is in the account now.
+There is no financial target to set: every child owes `amountPerChild`, so `targetAmount` is `amountPerChild` times the approved children of the class (`childrenCount`) and changes when children join or leave. `collectedAmount` is the sum of all payments and refunds, `paidOutAmount` is what the treasurer paid out and has not returned, and `balance` is what is in the account now: the first minus the second.
 
 `PUT /fundraisers/{id}` takes the same fields without `classId`, and every one of them can change. Raising `amountPerChild` lets the children who had paid pay the difference. Lowering it below what was already paid for a child sends the excess back to the wallets of everyone who paid for that child, in the same transaction, split in proportion to how much each of them paid and rounded down to whole grosze (the grosze left over go one each to the payers in the order they first paid); the transfers have "Refund for …" and the child's name as details. The logo has the same upload flow as avatars under `/fundraisers/{id}/logo` and is returned as `logoUrl`.
 
@@ -93,6 +93,12 @@ There is no financial target to set: every child owes `amountPerChild`, so `targ
 `GET /fundraisers/{id}/payments` lists who paid for which child, how much and when, newest first. Refunds and withdrawals are in the list too, with a negative `amount` and the person who got the money back as `paidBy`. Who paid is not stored with the payment but taken from its transfer: the wallet it came from, or for a refund or a withdrawal the wallet it went to.
 
 `POST /fundraisers/{id}/children/{childId}/withdraw` gives the current user back everything they still have paid for that child: their payments minus what was already refunded to them, for example when the amount per child was lowered. Only their own money comes back; what other parents paid for the same child stays. Their payments stay in the list, and the withdrawal is added to it; in the wallet history it is titled with the goal, with "Withdrawal for …" and the child's name as details. The response has the withdrawn (negative) `amount` and the child's `paidAmount` and `status` after it. It returns `409` when the user has nothing left to withdraw for the child, and `422` when the fundraiser's account holds less than that.
+
+`POST /fundraisers/{id}/payouts` moves money from the fundraiser's account to the treasurer's wallet and `POST /fundraisers/{id}/returns` moves it back. Only the treasurer can do either (`403` for a parent). Both take an `amount` in grosze and a `title` of up to 140 characters that says what the money is for; in the wallet history the transfer is titled with the goal and has the `title` as details. A payout above the `balance` is `422`. A return above `paidOutAmount` is `409`, so the account never holds more than the parents paid, and one above what is in the treasurer's wallet is `422`. `GET /fundraisers/{id}/payouts` lists both for everyone in the class, newest first; returns have a negative `amount`.
+
+Money that is paid out can't be refunded until the treasurer returns it. If the account holds too little, lowering `amountPerChild` and removing a paid-for child from the class return `422` and change nothing, like a withdrawal does.
+
+Note for the frontend: a payout is not linked to an invoice. Where Figma 5.2, 5.3 and 5.9 show an invoice number next to a payout, leave it out and show the `title`.
 
 ### Admin users
 

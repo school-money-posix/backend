@@ -17,7 +17,8 @@ import (
 const (
 	withTotals = `fundraisers.*,
 		(SELECT count(*) FROM class_memberships WHERE class_id = fundraisers.class_id AND joined_at IS NOT NULL) AS children_count,
-		(SELECT coalesce(sum(amount), 0) FROM fundraiser_payments WHERE fundraiser_id = fundraisers.id) AS collected_amount`
+		(SELECT coalesce(sum(amount), 0) FROM fundraiser_payments WHERE fundraiser_id = fundraisers.id) AS collected_amount,
+		(SELECT coalesce(sum(amount), 0) FROM fundraiser_payouts WHERE fundraiser_id = fundraisers.id) AS paid_out_amount`
 
 	visibleTo = `fundraisers.class_id IN (SELECT id FROM classes WHERE treasurer_id = @user OR id IN (
 		SELECT class_id FROM class_memberships WHERE joined_at IS NOT NULL AND child_id IN (SELECT child_id FROM child_parents WHERE user_id = @user)))`
@@ -27,8 +28,8 @@ const (
 	childPaymentsInClass = `child_id = ? AND fundraiser_id IN (SELECT id FROM fundraisers WHERE class_id = ?)`
 )
 
-func (r *fundraiserRepository) Create(ctx context.Context, f model.Fundraiser) (*model.Fundraiser, error) {
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+func (repo *fundraiserRepository) Create(ctx context.Context, f model.Fundraiser) (*model.Fundraiser, error) {
+	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		account, err := ledger.New(tx).CreateAccount(ctx)
 		if err != nil {
 			return err
@@ -39,18 +40,18 @@ func (r *fundraiserRepository) Create(ctx context.Context, f model.Fundraiser) (
 	if err != nil {
 		return nil, err
 	}
-	return r.get(ctx, f.ID)
+	return repo.get(ctx, f.ID)
 }
 
-func (r *fundraiserRepository) ListForUser(ctx context.Context, userID int64) ([]model.Fundraiser, error) {
-	return r.withTotals().
+func (repo *fundraiserRepository) ListForUser(ctx context.Context, userID int64) ([]model.Fundraiser, error) {
+	return repo.withTotals().
 		Where(visibleTo, sql.Named("user", userID)).
 		Order("id DESC").
 		Find(ctx)
 }
 
-func (r *fundraiserRepository) GetForUser(ctx context.Context, id, userID int64) (*model.Fundraiser, error) {
-	f, err := r.withTotals().
+func (repo *fundraiserRepository) GetForUser(ctx context.Context, id, userID int64) (*model.Fundraiser, error) {
+	f, err := repo.withTotals().
 		Where("id = ?", id).
 		Where(visibleTo, sql.Named("user", userID)).
 		First(ctx)
@@ -60,8 +61,8 @@ func (r *fundraiserRepository) GetForUser(ctx context.Context, id, userID int64)
 	return &f, nil
 }
 
-func (r *fundraiserRepository) get(ctx context.Context, id int64) (*model.Fundraiser, error) {
-	f, err := r.withTotals().
+func (repo *fundraiserRepository) get(ctx context.Context, id int64) (*model.Fundraiser, error) {
+	f, err := repo.withTotals().
 		Where("id = ?", id).
 		First(ctx)
 	if err != nil {
@@ -70,15 +71,15 @@ func (r *fundraiserRepository) get(ctx context.Context, id int64) (*model.Fundra
 	return &f, nil
 }
 
-func (r *fundraiserRepository) withTotals() gorm.ChainInterface[model.Fundraiser] {
-	return gorm.G[model.Fundraiser](r.db).
+func (repo *fundraiserRepository) withTotals() gorm.ChainInterface[model.Fundraiser] {
+	return gorm.G[model.Fundraiser](repo.db).
 		Select(withTotals).
 		Preload("Class", nil).
 		Preload("Account", nil)
 }
 
-func (r *fundraiserRepository) Update(ctx context.Context, id int64, details model.Fundraiser) (*model.Fundraiser, error) {
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+func (repo *fundraiserRepository) Update(ctx context.Context, id int64, details model.Fundraiser) (*model.Fundraiser, error) {
+	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		f, err := lockFundraiser(ctx, tx, id)
 		if err != nil {
 			return err
@@ -102,11 +103,11 @@ func (r *fundraiserRepository) Update(ctx context.Context, id int64, details mod
 	if err != nil {
 		return nil, err
 	}
-	return r.get(ctx, id)
+	return repo.get(ctx, id)
 }
 
-func (r *fundraiserRepository) ListChildren(ctx context.Context, id int64) ([]Child, error) {
-	children, err := gorm.G[model.Child](r.db).
+func (repo *fundraiserRepository) ListChildren(ctx context.Context, id int64) ([]Child, error) {
+	children, err := gorm.G[model.Child](repo.db).
 		Where(activeChildOf, id).
 		Order("last_name, first_name, id").
 		Find(ctx)
@@ -118,7 +119,7 @@ func (r *fundraiserRepository) ListChildren(ctx context.Context, id int64) ([]Ch
 		ChildID int64
 		Amount  int64
 	}
-	err = r.db.WithContext(ctx).
+	err = repo.db.WithContext(ctx).
 		Model(&model.FundraiserPayment{}).
 		Select("child_id, sum(amount) AS amount").
 		Where("fundraiser_id = ?", id).
@@ -140,9 +141,9 @@ func (r *fundraiserRepository) ListChildren(ctx context.Context, id int64) ([]Ch
 	return list, nil
 }
 
-func (r *fundraiserRepository) SetLogoID(ctx context.Context, id int64, logoID *string) (*string, error) {
+func (repo *fundraiserRepository) SetLogoID(ctx context.Context, id int64, logoID *string) (*string, error) {
 	var old model.Fundraiser
-	err := gorm.G[model.Fundraiser](r.db).
+	err := gorm.G[model.Fundraiser](repo.db).
 		Raw("UPDATE fundraisers SET logo_id = ? WHERE id = ? RETURNING old.id, old.logo_id", logoID, id).
 		Scan(ctx, &old)
 	if err != nil {
@@ -154,9 +155,9 @@ func (r *fundraiserRepository) SetLogoID(ctx context.Context, id int64, logoID *
 	return old.LogoID, nil
 }
 
-func (r *fundraiserRepository) Pay(ctx context.Context, params PayParams) (*PayResult, error) {
+func (repo *fundraiserRepository) Pay(ctx context.Context, params PayParams) (*PayResult, error) {
 	var payment PayResult
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		f, err := lockFundraiser(ctx, tx, params.FundraiserID)
 		if err != nil {
 			return err
@@ -241,8 +242,8 @@ func (r *fundraiserRepository) Pay(ctx context.Context, params PayParams) (*PayR
 	return &payment, nil
 }
 
-func (r *fundraiserRepository) ListPayments(ctx context.Context, id int64) ([]Payment, error) {
-	payments, err := gorm.G[model.FundraiserPayment](r.db).
+func (repo *fundraiserRepository) ListPayments(ctx context.Context, id int64) ([]Payment, error) {
+	payments, err := gorm.G[model.FundraiserPayment](repo.db).
 		Preload("Child", nil).
 		Preload("Transfer", nil).
 		Where("fundraiser_id = ?", id).
@@ -256,7 +257,7 @@ func (r *fundraiserRepository) ListPayments(ctx context.Context, id int64) ([]Pa
 	for _, p := range payments {
 		wallets = append(wallets, p.PayerWalletID())
 	}
-	users, err := gorm.G[model.User](r.db).
+	users, err := gorm.G[model.User](repo.db).
 		Where("wallet_account_id IN ?", wallets).
 		Find(ctx)
 	if err != nil {
@@ -274,9 +275,9 @@ func (r *fundraiserRepository) ListPayments(ctx context.Context, id int64) ([]Pa
 	return list, nil
 }
 
-func (r *fundraiserRepository) Withdraw(ctx context.Context, params WithdrawParams) (*WithdrawResult, error) {
+func (repo *fundraiserRepository) Withdraw(ctx context.Context, params WithdrawParams) (*WithdrawResult, error) {
 	var withdrawal WithdrawResult
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		fundraiser, err := lockFundraiser(ctx, tx, params.FundraiserID)
 		if err != nil {
 			return err

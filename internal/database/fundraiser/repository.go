@@ -10,9 +10,10 @@ import (
 )
 
 var (
-	ErrChildNotInClass   = errors.New("child is not in the class of the fundraiser")
-	ErrAlreadyPaid       = errors.New("child has already paid the whole amount")
-	ErrNothingToWithdraw = errors.New("nothing to withdraw for the child")
+	ErrChildNotInClass      = errors.New("child is not in the class of the fundraiser")
+	ErrAlreadyPaid          = errors.New("child has already paid the whole amount")
+	ErrNothingToWithdraw    = errors.New("nothing to withdraw for the child")
+	ErrReturnExceedsPaidOut = errors.New("cannot return more than was paid out")
 )
 
 type FundraiserRepository interface {
@@ -25,6 +26,9 @@ type FundraiserRepository interface {
 	Pay(ctx context.Context, params PayParams) (*PayResult, error)
 	ListPayments(ctx context.Context, id int64) ([]Payment, error)
 	Withdraw(ctx context.Context, params WithdrawParams) (*WithdrawResult, error)
+	CreatePayout(ctx context.Context, params PayoutParams) (*model.FundraiserPayout, error)
+	CreateReturn(ctx context.Context, params PayoutParams) (*model.FundraiserPayout, error)
+	ListPayouts(ctx context.Context, id int64) ([]model.FundraiserPayout, error)
 }
 
 type Child struct {
@@ -59,6 +63,13 @@ type WithdrawParams struct {
 type WithdrawResult struct {
 	Payment
 	PaidAmount int64
+}
+
+type PayoutParams struct {
+	FundraiserID int64
+	TreasurerID  int64
+	Amount       int64
+	Title        string
 }
 
 type fundraiserRepository struct {

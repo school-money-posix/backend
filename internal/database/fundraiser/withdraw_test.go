@@ -91,20 +91,6 @@ func (setup withdrawalSetup) removeChildFromClass(t *testing.T) {
 	}
 }
 
-func (setup withdrawalSetup) transfer(t *testing.T, fromAccountID, toAccountID, amount int64) {
-	t.Helper()
-	_, err := ledger.New(setup.db).Transfer(t.Context(), ledger.TransferParams{
-		FromAccountID: fromAccountID,
-		ToAccountID:   toAccountID,
-		Amount:        amount,
-		Kind:          model.TransferKindTransfer,
-		Title:         "Theatre deposit",
-	})
-	if err != nil {
-		t.Fatalf("Transfer: %v", err)
-	}
-}
-
 func (setup withdrawalSetup) assertWallet(t *testing.T, owner *model.User, want int64) {
 	t.Helper()
 	assertBalance(t, setup.db, *owner.WalletAccountID, want)
@@ -269,8 +255,7 @@ func TestWithdrawWhenTheParentHasNothingLeft(t *testing.T) {
 func TestWithdrawWaitsForPaidOutMoneyToComeBack(t *testing.T) {
 	setup := setUpWithdrawal(t)
 	setup.pay(t, setup.parent, 4500)
-	treasurerWallet := *setup.treasurer.WalletAccountID
-	setup.transfer(t, setup.trip.AccountID, treasurerWallet, 4000)
+	setup.payOut(t, 4000)
 
 	_, err := setup.withdraw(t, setup.parent)
 
@@ -281,7 +266,7 @@ func TestWithdrawWaitsForPaidOutMoneyToComeBack(t *testing.T) {
 	setup.assertFundraiserAccount(t, 500)
 	setup.assertPaymentRows(t, 1)
 
-	setup.transfer(t, treasurerWallet, setup.trip.AccountID, 4000)
+	setup.returnMoney(t, 4000)
 
 	withdrawal := setup.mustWithdraw(t, setup.parent)
 

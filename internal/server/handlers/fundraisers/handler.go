@@ -30,6 +30,9 @@ type fundraiserStore interface {
 	Pay(ctx context.Context, params fundraiser.PayParams) (*fundraiser.PayResult, error)
 	ListPayments(ctx context.Context, id int64) ([]fundraiser.Payment, error)
 	Withdraw(ctx context.Context, params fundraiser.WithdrawParams) (*fundraiser.WithdrawResult, error)
+	CreatePayout(ctx context.Context, params fundraiser.PayoutParams) (*model.FundraiserPayout, error)
+	CreateReturn(ctx context.Context, params fundraiser.PayoutParams) (*model.FundraiserPayout, error)
+	ListPayouts(ctx context.Context, id int64) ([]model.FundraiserPayout, error)
 }
 
 type classStore interface {
@@ -62,6 +65,9 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g.GET("/:id/payments", h.ListPayments)
 	g.POST("/:id/payments", h.Pay)
 	g.POST("/:id/children/:childId/withdraw", h.Withdraw)
+	g.GET("/:id/payouts", h.ListPayouts)
+	g.POST("/:id/payouts", h.CreatePayout)
+	g.POST("/:id/returns", h.CreateReturn)
 }
 
 // @Tags fundraisers
@@ -160,6 +166,7 @@ func (h *Handler) Get(ctx *gin.Context) {
 // @Param body body FundraiserRequest true "dates are YYYY-MM-DD and amountPerChild is in grosze"
 // @Success 200 {object} FundraiserResponse
 // @Failure 400,401,403,404,500 {object} handlers.ErrorResponse
+// @Failure 422 {object} handlers.ErrorResponse "not enough money in the fundraiser account to refund what is above the lowered amount"
 // @Router /fundraisers/{id} [put]
 func (h *Handler) Update(ctx *gin.Context) {
 	f, userID, ok := h.fundraiserOfTreasurer(ctx)
@@ -181,6 +188,10 @@ func (h *Handler) Update(ctx *gin.Context) {
 	updated, err := h.fundraisers.Update(ctx.Request.Context(), f.ID, changed)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		fundraiserNotFound(ctx)
+		return
+	}
+	if errors.Is(err, ledger.ErrInsufficientFunds) {
+		handlers.Error(ctx, http.StatusUnprocessableEntity, fundraiserAccountShortMessage)
 		return
 	}
 	if err != nil {
@@ -341,7 +352,7 @@ func (h *Handler) Withdraw(ctx *gin.Context) {
 		return
 	}
 	if errors.Is(err, ledger.ErrInsufficientFunds) {
-		handlers.Error(ctx, http.StatusUnprocessableEntity, "not enough money in the fundraiser account")
+		handlers.Error(ctx, http.StatusUnprocessableEntity, fundraiserAccountShortMessage)
 		return
 	}
 	if err != nil {
@@ -399,7 +410,10 @@ func (h *Handler) fundraiserOfCurrentUser(ctx *gin.Context) (*model.Fundraiser, 
 	return f, userID, true
 }
 
-const fundraiserNotFoundMessage = "fundraiser not found"
+const (
+	fundraiserNotFoundMessage     = "fundraiser not found"
+	fundraiserAccountShortMessage = "not enough money in the fundraiser account"
+)
 
 func fundraiserNotFound(ctx *gin.Context) {
 	handlers.Error(ctx, http.StatusNotFound, fundraiserNotFoundMessage)

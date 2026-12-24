@@ -17,6 +17,7 @@ type Fundraiser struct {
 	CreatedAt       time.Time `gorm:"not null"`
 	ChildrenCount   int64     `gorm:"->;-:migration"`
 	CollectedAmount int64     `gorm:"->;-:migration"`
+	PaidOutAmount   int64     `gorm:"->;-:migration"`
 }
 
 func (f *Fundraiser) TargetAmount() int64 {

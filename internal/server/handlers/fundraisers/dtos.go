@@ -66,8 +66,9 @@ type FundraiserResponse struct {
 	ChildrenCount   int64         `json:"childrenCount" example:"3"`
 	TargetAmount    int64         `json:"targetAmount" example:"13500"`
 	CollectedAmount int64         `json:"collectedAmount" example:"8000"`
+	PaidOutAmount   int64         `json:"paidOutAmount" example:"3000"`
 	IBAN            string        `json:"iban" example:"PL27999000001234567890123456"`
-	Balance         int64         `json:"balance" example:"8000"`
+	Balance         int64         `json:"balance" example:"5000"`
 	IsTreasurer     bool          `json:"isTreasurer"`
 }
 
@@ -84,6 +85,7 @@ func NewFundraiserResponse(f *model.Fundraiser, userID int64, store storage.Stor
 		ChildrenCount:   f.ChildrenCount,
 		TargetAmount:    f.TargetAmount(),
 		CollectedAmount: f.CollectedAmount,
+		PaidOutAmount:   f.PaidOutAmount,
 		IBAN:            f.Account.IBAN,
 		Balance:         f.Account.Balance,
 		IsTreasurer:     f.Class.TreasurerID == userID,
@@ -201,5 +203,26 @@ func NewWithdrawResponse(withdrawal *fundraiser.WithdrawResult, store storage.St
 		PaymentResponse: NewPaymentResponse(&withdrawal.Payment, store),
 		PaidAmount:      withdrawal.PaidAmount,
 		Status:          paymentStatus(withdrawal.PaidAmount, withdrawal.Fundraiser.AmountPerChild),
+	}
+}
+
+type PayoutRequest struct {
+	Amount int64  `json:"amount" binding:"required,gt=0" example:"3000"`
+	Title  string `json:"title" binding:"required,max=140" example:"Deposit for the theatre"`
+}
+
+type PayoutResponse struct {
+	ID        int64     `json:"id"`
+	Amount    int64     `json:"amount" example:"3000"`
+	Title     string    `json:"title" example:"Deposit for the theatre"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+func NewPayoutResponse(payout *model.FundraiserPayout) PayoutResponse {
+	return PayoutResponse{
+		ID:        payout.ID,
+		Amount:    payout.Amount,
+		Title:     payout.Transfer.Details,
+		CreatedAt: payout.CreatedAt,
 	}
 }

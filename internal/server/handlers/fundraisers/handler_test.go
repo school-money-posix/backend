@@ -60,6 +60,11 @@ type fakeFundraisers struct {
 	withdrawErr error
 	withdrawal  *fundraiser.WithdrawResult
 	withdrawn   []fundraiser.WithdrawParams
+	payoutErr   error
+	payout      *model.FundraiserPayout
+	paidOut     []fundraiser.PayoutParams
+	returned    []fundraiser.PayoutParams
+	payouts     []model.FundraiserPayout
 	fundraisers map[int64]*model.Fundraiser
 	nextID      int64
 }
@@ -167,6 +172,26 @@ func (f *fakeFundraisers) Withdraw(_ context.Context, params fundraiser.Withdraw
 	return f.withdrawal, nil
 }
 
+func (f *fakeFundraisers) CreatePayout(_ context.Context, params fundraiser.PayoutParams) (*model.FundraiserPayout, error) {
+	if f.payoutErr != nil {
+		return nil, f.payoutErr
+	}
+	f.paidOut = append(f.paidOut, params)
+	return f.payout, nil
+}
+
+func (f *fakeFundraisers) CreateReturn(_ context.Context, params fundraiser.PayoutParams) (*model.FundraiserPayout, error) {
+	if f.payoutErr != nil {
+		return nil, f.payoutErr
+	}
+	f.returned = append(f.returned, params)
+	return f.payout, nil
+}
+
+func (f *fakeFundraisers) ListPayouts(_ context.Context, id int64) ([]model.FundraiserPayout, error) {
+	return f.payouts, f.err
+}
+
 type fakeClasses struct{}
 
 func (fakeClasses) GetForUser(_ context.Context, id, userID int64) (*model.Class, error) {
@@ -255,7 +280,7 @@ func theatreTrip(id float64, isTreasurer bool) map[string]any {
 		"id": id, "class": map[string]any{"id": 1.0, "name": "3B"},
 		"goal": "Theatre trip", "description": "Tickets and the bus", "logoUrl": nil,
 		"startDate": "2027-01-10", "endDate": "2027-01-31", "amountPerChild": 4500.0,
-		"childrenCount": 0.0, "targetAmount": 0.0, "collectedAmount": 0.0,
+		"childrenCount": 0.0, "targetAmount": 0.0, "collectedAmount": 0.0, "paidOutAmount": 0.0,
 		"iban": testIBAN, "balance": 0.0, "isTreasurer": isTreasurer,
 	}
 }
@@ -404,6 +429,7 @@ func TestUpdateFundraiserRejected(t *testing.T) {
 		"invalid body":        {fundraisersPath + "/1", `{"goal":"Cinema"}`, treasurerID, nil, http.StatusBadRequest},
 		"end before start":    {fundraisersPath + "/1", strings.Replace(validBody, "2027-01-31", "2027-01-01", 1), treasurerID, nil, http.StatusBadRequest},
 		"deleted meanwhile":   {fundraisersPath + "/1", validBody, treasurerID, gorm.ErrRecordNotFound, http.StatusNotFound},
+		"money paid out":      {fundraisersPath + "/1", validBody, treasurerID, ledger.ErrInsufficientFunds, http.StatusUnprocessableEntity},
 		"parent of the class": {fundraisersPath + "/1", validBody, parentID, nil, http.StatusForbidden},
 		"not a member":        {fundraisersPath + "/1", validBody, outsiderID, nil, http.StatusNotFound},
 		"missing fundraiser":  {fundraisersPath + "/99", validBody, treasurerID, nil, http.StatusNotFound},
@@ -438,6 +464,7 @@ func TestFundraisersInternalError(t *testing.T) {
 		"pay":           {http.MethodPost, paymentsPath, validPayment},
 		"list payments": {http.MethodGet, paymentsPath, ""},
 		"withdraw":      {http.MethodPost, withdrawPath, ""},
+		"list payouts":  {http.MethodGet, payoutsPath, ""},
 	}
 
 	for name, tt := range tests {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/model"
 	"school-money-posix/backend/internal/server/handlers"
 	"school-money-posix/backend/internal/server/middleware"
@@ -281,6 +282,10 @@ func (h *Handler) RemoveChild(ctx *gin.Context) {
 	err = h.classes.RemoveChild(ctx.Request.Context(), classID, childID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		childNotFound(ctx)
+		return
+	}
+	if errors.Is(err, ledger.ErrInsufficientFunds) {
+		handlers.Error(ctx, http.StatusUnprocessableEntity, "not enough money in a fundraiser account to refund the payments for the child")
 		return
 	}
 	if err != nil {
