@@ -229,32 +229,6 @@ func TestConcurrentReturnsPutTheMoneyBackOnce(t *testing.T) {
 	setup.assertTotals(t, 4500, 0, 4500)
 }
 
-func TestLoweringAmountWaitsForPaidOutMoneyToComeBack(t *testing.T) {
-	setup := setUpWithdrawal(t)
-	setup.pay(t, setup.parent, 4500)
-	setup.payOut(t, 4000)
-
-	_, err := setup.repo.Update(t.Context(), setup.trip.ID, newFundraiser(setup.trip.ClassID, 3000))
-
-	if !errors.Is(err, ledger.ErrInsufficientFunds) {
-		t.Fatalf("Update error = %v, want %v", err, ledger.ErrInsufficientFunds)
-	}
-	trip, err := setup.repo.GetForUser(t.Context(), setup.trip.ID, setup.parent.ID)
-	if err != nil {
-		t.Fatalf("GetForUser: %v", err)
-	}
-	if trip.AmountPerChild != 4500 {
-		t.Fatalf("amount per child = %d, want 4500 still", trip.AmountPerChild)
-	}
-	setup.assertTotals(t, 4500, 4000, 500)
-
-	setup.returnMoney(t, 1000)
-	setup.changeAmountPerChild(t, 3000)
-
-	setup.assertWallet(t, setup.parent, walletBalance-3000)
-	setup.assertTotals(t, 3000, 3000, 0)
-}
-
 func TestRemovingChildWaitsForPaidOutMoneyToComeBack(t *testing.T) {
 	setup := setUpWithdrawal(t)
 	setup.pay(t, setup.parent, 4500)

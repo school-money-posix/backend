@@ -450,7 +450,6 @@ func TestUpdateFundraiserRejected(t *testing.T) {
 		"invalid body":        {fundraisersPath + "/1", `{"goal":"Cinema"}`, treasurerID, nil, http.StatusBadRequest},
 		"end before start":    {fundraisersPath + "/1", strings.Replace(validBody, "2027-01-31", "2027-01-01", 1), treasurerID, nil, http.StatusBadRequest},
 		"deleted meanwhile":   {fundraisersPath + "/1", validBody, treasurerID, gorm.ErrRecordNotFound, http.StatusNotFound},
-		"money paid out":      {fundraisersPath + "/1", validBody, treasurerID, ledger.ErrInsufficientFunds, http.StatusUnprocessableEntity},
 		"parent of the class": {fundraisersPath + "/1", validBody, parentID, nil, http.StatusForbidden},
 		"not a member":        {fundraisersPath + "/1", validBody, outsiderID, nil, http.StatusNotFound},
 		"missing fundraiser":  {fundraisersPath + "/99", validBody, treasurerID, nil, http.StatusNotFound},
@@ -616,7 +615,6 @@ func TestPayForChild(t *testing.T) {
 			FundraiserPayment: model.FundraiserPayment{ID: 31, Fundraiser: *fr, Child: child, Amount: 3500, CreatedAt: paidAt},
 			PaidBy:            parent,
 		},
-		Change:     1500,
 		PaidAmount: 4500,
 	}
 
@@ -628,7 +626,6 @@ func TestPayForChild(t *testing.T) {
 		"paidBy":     map[string]any{"id": 2.0, "firstName": "Piotr", "lastName": "Nowak", "avatarUrl": nil},
 		"amount":     3500.0,
 		"createdAt":  "2027-01-12T09:00:00Z",
-		"change":     1500.0,
 		"paidAmount": 4500.0,
 		"status":     "paid",
 	}
@@ -654,8 +651,8 @@ func TestPayPartOfTheAmount(t *testing.T) {
 	}
 
 	got := decode[map[string]any](t, serve(t, fundraisers, http.MethodPost, paymentsPath, `{"childId":11,"amount":1000}`, treasurerID), http.StatusCreated)
-	if got["status"] != "partial" || got["change"] != 0.0 || got["paidAmount"] != 1000.0 {
-		t.Fatalf("payment = %v, want a partial payment of 1000 without change", got)
+	if got["status"] != "partial" || got["paidAmount"] != 1000.0 {
+		t.Fatalf("payment = %v, want a partial payment of 1000", got)
 	}
 }
 
@@ -674,6 +671,7 @@ func TestPayRejected(t *testing.T) {
 		"too much":           {paymentsPath, `{"childId":11,"amount":10000001}`, parentID, nil, http.StatusBadRequest, ""},
 		"child not in class": {paymentsPath, validPayment, parentID, fundraiser.ErrChildNotInClass, http.StatusNotFound, "child not found"},
 		"already paid":       {paymentsPath, validPayment, parentID, fundraiser.ErrAlreadyPaid, http.StatusConflict, "child has already paid the whole amount"},
+		"overpayment":        {paymentsPath, validPayment, parentID, fundraiser.ErrOverpayment, http.StatusConflict, "amount is more than the child still has to pay"},
 		"insufficient funds": {paymentsPath, validPayment, parentID, ledger.ErrInsufficientFunds, http.StatusUnprocessableEntity, "insufficient funds"},
 		"deleted meanwhile":  {paymentsPath, validPayment, parentID, gorm.ErrRecordNotFound, http.StatusNotFound, "fundraiser not found"},
 		"database down":      {paymentsPath, validPayment, parentID, errors.New("database is down"), http.StatusInternalServerError, "internal server error"},

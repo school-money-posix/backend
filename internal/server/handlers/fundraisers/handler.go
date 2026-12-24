@@ -173,7 +173,6 @@ func (h *Handler) Get(ctx *gin.Context) {
 // @Success 200 {object} FundraiserResponse
 // @Failure 400,401,403,404,500 {object} handlers.ErrorResponse
 // @Failure 409 {object} handlers.ErrorResponse "fundraiser is closed"
-// @Failure 422 {object} handlers.ErrorResponse "not enough money in the fundraiser account to refund what is above the lowered amount"
 // @Router /fundraisers/{id} [put]
 func (h *Handler) Update(ctx *gin.Context) {
 	f, userID, ok := h.fundraiserOfTreasurer(ctx)
@@ -199,10 +198,6 @@ func (h *Handler) Update(ctx *gin.Context) {
 	}
 	if errors.Is(err, fundraiser.ErrClosed) {
 		handlers.Error(ctx, http.StatusConflict, err.Error())
-		return
-	}
-	if errors.Is(err, ledger.ErrInsufficientFunds) {
-		handlers.Error(ctx, http.StatusUnprocessableEntity, fundraiserAccountShortMessage)
 		return
 	}
 	if err != nil {
@@ -258,10 +253,10 @@ func (h *Handler) DeleteLogo(ctx *gin.Context) {
 
 // @Tags fundraisers
 // @Param id path int true "fundraiser id"
-// @Param body body PayRequest true "child of the class and amount in grosze taken from the wallet; what is more than the child still owes comes back as change"
+// @Param body body PayRequest true "child of the class and amount in grosze, at most what the child still has to pay"
 // @Success 201 {object} PayResponse
 // @Failure 400,401,404,500 {object} handlers.ErrorResponse
-// @Failure 409 {object} handlers.ErrorResponse "child has already paid the whole amount, or the fundraiser is closed"
+// @Failure 409 {object} handlers.ErrorResponse "amount is more than the child still has to pay, or the fundraiser is closed"
 // @Failure 422 {object} handlers.ErrorResponse "insufficient funds"
 // @Router /fundraisers/{id}/payments [post]
 func (h *Handler) Pay(ctx *gin.Context) {
@@ -290,7 +285,7 @@ func (h *Handler) Pay(ctx *gin.Context) {
 		fundraiserNotFound(ctx)
 		return
 	}
-	if errors.Is(err, fundraiser.ErrAlreadyPaid) || errors.Is(err, fundraiser.ErrClosed) {
+	if errors.Is(err, fundraiser.ErrAlreadyPaid) || errors.Is(err, fundraiser.ErrOverpayment) || errors.Is(err, fundraiser.ErrClosed) {
 		handlers.Error(ctx, http.StatusConflict, err.Error())
 		return
 	}

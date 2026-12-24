@@ -4,11 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"slices"
 
 	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/model"
-	"school-money-posix/backend/internal/util"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -80,11 +78,10 @@ func (repo *fundraiserRepository) withTotals() gorm.ChainInterface[model.Fundrai
 
 func (repo *fundraiserRepository) Update(ctx context.Context, id int64, details model.Fundraiser) (*model.Fundraiser, error) {
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		f, err := lockOpenFundraiser(ctx, tx, id)
-		if err != nil {
+		if _, err := lockOpenFundraiser(ctx, tx, id); err != nil {
 			return err
 		}
-		err = tx.
+		return tx.
 			Model(&model.Fundraiser{ID: id}).
 			Updates(map[string]any{
 				"goal":             details.Goal,
@@ -94,11 +91,6 @@ func (repo *fundraiserRepository) Update(ctx context.Context, id int64, details 
 				"amount_per_child": details.AmountPerChild,
 			}).
 			Error
-		if err != nil {
-			return err
-		}
-		f.Goal, f.AmountPerChild = details.Goal, details.AmountPerChild
-		return refundOverpaid(ctx, tx, f)
 	})
 	if err != nil {
 		return nil, err
@@ -182,6 +174,9 @@ func (repo *fundraiserRepository) Pay(ctx context.Context, params PayParams) (*P
 		if remaining <= 0 {
 			return ErrAlreadyPaid
 		}
+		if params.Amount > remaining {
+			return ErrOverpayment
+		}
 
 		payer, err := gorm.G[model.User](tx).
 			Where("id = ?", params.PaidByID).
@@ -193,47 +188,29 @@ func (repo *fundraiserRepository) Pay(ctx context.Context, params PayParams) (*P
 			return ledger.ErrInsufficientFunds
 		}
 
-		l := ledger.New(tx)
-		childName := child.FirstName + " " + child.LastName
-		transfer, err := l.Transfer(ctx, ledger.TransferParams{
+		transfer, err := ledger.New(tx).Transfer(ctx, ledger.TransferParams{
 			FromAccountID: *payer.WalletAccountID,
 			ToAccountID:   f.AccountID,
 			Amount:        params.Amount,
 			Kind:          model.TransferKindTransfer,
 			Title:         f.Goal,
-			Details:       "Payment for " + childName,
+			Details:       "Payment for " + child.FirstName + " " + child.LastName,
 		})
 		if err != nil {
 			return err
-		}
-
-		counted := min(params.Amount, remaining)
-		if change := params.Amount - counted; change > 0 {
-			_, err := l.Transfer(ctx, ledger.TransferParams{
-				FromAccountID: f.AccountID,
-				ToAccountID:   *payer.WalletAccountID,
-				Amount:        change,
-				Kind:          model.TransferKindTransfer,
-				Title:         f.Goal,
-				Details:       "Change for " + childName,
-			})
-			if err != nil {
-				return err
-			}
 		}
 
 		payment.FundraiserPayment = model.FundraiserPayment{
 			FundraiserID: f.ID,
 			ChildID:      child.ID,
 			TransferID:   transfer.ID,
-			Amount:       counted,
+			Amount:       params.Amount,
 		}
 		if err := gorm.G[model.FundraiserPayment](tx).Create(ctx, &payment.FundraiserPayment); err != nil {
 			return err
 		}
 		payment.Fundraiser, payment.Child, payment.Transfer, payment.PaidBy = f, child, *transfer, payer
-		payment.Change = params.Amount - counted
-		payment.PaidAmount = paid + counted
+		payment.PaidAmount = paid + params.Amount
 		return nil
 	})
 	if err != nil {
@@ -387,24 +364,6 @@ func RefundRemovedChild(ctx context.Context, tx *gorm.DB, classID, childID int64
 	return nil
 }
 
-func refundOverpaid(ctx context.Context, tx *gorm.DB, fundraiser model.Fundraiser) error {
-	payments, err := findPayments(ctx, tx, "fundraiser_id = ?", fundraiser.ID)
-	if err != nil {
-		return err
-	}
-	for _, childPayments := range groupByChildAndPayer(payments) {
-		excess := childPayments.totalPaid() - fundraiser.AmountPerChild
-		if excess <= 0 {
-			continue
-		}
-		refunds := childPayments.splitAmongPayers(excess)
-		if _, err := transferBackToPayers(ctx, tx, fundraiser, childPayments.child, refunds, "Refund"); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func findPayments(ctx context.Context, tx *gorm.DB, query string, args ...any) ([]model.FundraiserPayment, error) {
 	return gorm.G[model.FundraiserPayment](tx).
 		Preload("Child", nil).
@@ -447,28 +406,6 @@ func (childPayments *paymentsForChild) addToPayer(walletID, amount int64) {
 		}
 	}
 	childPayments.payers = append(childPayments.payers, payerAmount{walletID: walletID, amount: amount})
-}
-
-func (childPayments *paymentsForChild) totalPaid() int64 {
-	var total int64
-	for _, payer := range childPayments.payers {
-		total += payer.amount
-	}
-	return total
-}
-
-func (childPayments *paymentsForChild) splitAmongPayers(amount int64) []payerAmount {
-	paid := make([]int64, 0, len(childPayments.payers))
-	for _, payer := range childPayments.payers {
-		paid = append(paid, payer.amount)
-	}
-	shares := util.SplitProportionally(amount, paid)
-
-	split := slices.Clone(childPayments.payers)
-	for position := range split {
-		split[position].amount = shares[position]
-	}
-	return split
 }
 
 func (childPayments *paymentsForChild) amountPaidBy(walletID int64) payerAmount {

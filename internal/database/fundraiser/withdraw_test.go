@@ -77,14 +77,6 @@ func (setup withdrawalSetup) mustWithdraw(t *testing.T, payer *model.User) *fund
 	return withdrawal
 }
 
-func (setup withdrawalSetup) changeAmountPerChild(t *testing.T, amount int64) {
-	t.Helper()
-	_, err := setup.repo.Update(t.Context(), setup.trip.ID, newFundraiser(setup.trip.ClassID, amount))
-	if err != nil {
-		t.Fatalf("Update: %v", err)
-	}
-}
-
 func (setup withdrawalSetup) removeChildFromClass(t *testing.T) {
 	t.Helper()
 	err := class.NewClassRepository(setup.db).RemoveChild(t.Context(), setup.trip.ClassID, setup.childID)
@@ -176,36 +168,6 @@ func TestWithdrawLeavesTheMoneyOfOtherParents(t *testing.T) {
 	}
 	setup.assertWallet(t, setup.otherParent, walletBalance)
 	setup.assertFundraiserAccount(t, 0)
-}
-
-func TestWithdrawAfterRefundGivesBackWhatIsLeft(t *testing.T) {
-	setup := setUpWithdrawal(t)
-	setup.pay(t, setup.parent, 2000)
-	setup.pay(t, setup.otherParent, 2500)
-	setup.changeAmountPerChild(t, 3000)
-
-	withdrawal := setup.mustWithdraw(t, setup.parent)
-
-	if withdrawal.Amount != -1333 || withdrawal.PaidAmount != 1667 {
-		t.Fatalf("Withdraw = %d with %d still paid, want -1333 with 1667 still paid", withdrawal.Amount, withdrawal.PaidAmount)
-	}
-	setup.assertWallet(t, setup.parent, walletBalance)
-	setup.assertWallet(t, setup.otherParent, walletBalance-1667)
-	setup.assertFundraiserAccount(t, 1667)
-}
-
-func TestLoweringAmountAfterWithdrawalRefundsOnlyWhoStillPaid(t *testing.T) {
-	setup := setUpWithdrawal(t)
-	setup.pay(t, setup.parent, 2000)
-	setup.pay(t, setup.otherParent, 2500)
-	setup.mustWithdraw(t, setup.parent)
-
-	setup.changeAmountPerChild(t, 2000)
-
-	setup.assertWallet(t, setup.parent, walletBalance)
-	setup.assertWallet(t, setup.otherParent, walletBalance-2000)
-	setup.assertFundraiserAccount(t, 2000)
-	setup.assertPaymentRows(t, 4)
 }
 
 func TestRemovingChildAfterWithdrawalRefundsOnlyWhoStillPaid(t *testing.T) {

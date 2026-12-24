@@ -180,7 +180,6 @@ func NewPaymentResponse(p *fundraiser.Payment, store storage.Storage) PaymentRes
 
 type PayResponse struct {
 	PaymentResponse
-	Change     int64         `json:"change" example:"1500"`
 	PaidAmount int64         `json:"paidAmount" example:"4500"`
 	Status     PaymentStatus `json:"status" enums:"unpaid,partial,paid"`
 }
@@ -188,7 +187,6 @@ type PayResponse struct {
 func NewPayResponse(r *fundraiser.PayResult, store storage.Storage) PayResponse {
 	return PayResponse{
 		PaymentResponse: NewPaymentResponse(&r.Payment, store),
-		Change:          r.Change,
 		PaidAmount:      r.PaidAmount,
 		Status:          paymentStatus(r.PaidAmount, r.Fundraiser.AmountPerChild),
 	}

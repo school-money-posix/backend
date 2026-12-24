@@ -12,6 +12,7 @@ import (
 var (
 	ErrChildNotInClass      = errors.New("child is not in the class of the fundraiser")
 	ErrAlreadyPaid          = errors.New("child has already paid the whole amount")
+	ErrOverpayment          = errors.New("amount is more than the child still has to pay")
 	ErrNothingToWithdraw    = errors.New("nothing to withdraw for the child")
 	ErrReturnExceedsPaidOut = errors.New("cannot return more than was paid out")
 	ErrClosed               = errors.New("fundraiser is closed")
@@ -54,7 +55,6 @@ type Payment struct {
 
 type PayResult struct {
 	Payment
-	Change     int64
 	PaidAmount int64
 }
 
