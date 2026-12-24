@@ -17,13 +17,14 @@ import (
 const walletBalance = 10000
 
 type withdrawalSetup struct {
-	db          *gorm.DB
-	repo        fundraiser.FundraiserRepository
-	trip        *model.Fundraiser
-	childID     int64
-	parent      *model.User
-	otherParent *model.User
-	treasurer   *model.User
+	db           *gorm.DB
+	repo         fundraiser.FundraiserRepository
+	trip         *model.Fundraiser
+	childID      int64
+	otherChildID int64
+	parent       *model.User
+	otherParent  *model.User
+	treasurer    *model.User
 }
 
 func setUpWithdrawal(t *testing.T) withdrawalSetup {
@@ -39,13 +40,14 @@ func setUpWithdrawal(t *testing.T) withdrawalSetup {
 	otherChildID := createChild(t, db, otherParent.ID, "Ben")
 	joinClass(t, db, otherChildID, trip.ClassID, otherParent.ID, &startDate)
 	return withdrawalSetup{
-		db:          db,
-		repo:        repo,
-		trip:        trip,
-		childID:     childID,
-		parent:      parent,
-		otherParent: otherParent,
-		treasurer:   treasurer,
+		db:           db,
+		repo:         repo,
+		trip:         trip,
+		childID:      childID,
+		otherChildID: otherChildID,
+		parent:       parent,
+		otherParent:  otherParent,
+		treasurer:    treasurer,
 	}
 }
 

@@ -13,7 +13,7 @@ import (
 func (repo *fundraiserRepository) CreatePayout(ctx context.Context, params PayoutParams) (*model.FundraiserPayout, error) {
 	var payout model.FundraiserPayout
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		fundraiser, err := lockFundraiser(ctx, tx, params.FundraiserID)
+		fundraiser, err := lockOpenFundraiser(ctx, tx, params.FundraiserID)
 		if err != nil {
 			return err
 		}
@@ -41,7 +41,7 @@ func (repo *fundraiserRepository) CreatePayout(ctx context.Context, params Payou
 func (repo *fundraiserRepository) CreateReturn(ctx context.Context, params PayoutParams) (*model.FundraiserPayout, error) {
 	var returned model.FundraiserPayout
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		fundraiser, err := lockFundraiser(ctx, tx, params.FundraiserID)
+		fundraiser, err := lockOpenFundraiser(ctx, tx, params.FundraiserID)
 		if err != nil {
 			return err
 		}

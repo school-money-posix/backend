@@ -24,6 +24,7 @@ func Migrate(db *gorm.DB) error {
 		&model.Fundraiser{},
 		&model.FundraiserPayment{},
 		&model.FundraiserPayout{},
+		&model.FundraiserSurplusRefund{},
 	)
 }
 

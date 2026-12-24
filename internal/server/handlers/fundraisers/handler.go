@@ -33,6 +33,7 @@ type fundraiserStore interface {
 	CreatePayout(ctx context.Context, params fundraiser.PayoutParams) (*model.FundraiserPayout, error)
 	CreateReturn(ctx context.Context, params fundraiser.PayoutParams) (*model.FundraiserPayout, error)
 	ListPayouts(ctx context.Context, id int64) ([]model.FundraiserPayout, error)
+	Close(ctx context.Context, id int64) (*model.Fundraiser, error)
 }
 
 type classStore interface {
@@ -68,6 +69,7 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g.GET("/:id/payouts", h.ListPayouts)
 	g.POST("/:id/payouts", h.CreatePayout)
 	g.POST("/:id/returns", h.CreateReturn)
+	g.POST("/:id/close", h.Close)
 }
 
 // @Tags fundraisers
@@ -166,6 +168,7 @@ func (h *Handler) Get(ctx *gin.Context) {
 // @Param body body FundraiserRequest true "dates are YYYY-MM-DD and amountPerChild is in grosze"
 // @Success 200 {object} FundraiserResponse
 // @Failure 400,401,403,404,500 {object} handlers.ErrorResponse
+// @Failure 409 {object} handlers.ErrorResponse "fundraiser is closed"
 // @Failure 422 {object} handlers.ErrorResponse "not enough money in the fundraiser account to refund what is above the lowered amount"
 // @Router /fundraisers/{id} [put]
 func (h *Handler) Update(ctx *gin.Context) {
@@ -190,6 +193,10 @@ func (h *Handler) Update(ctx *gin.Context) {
 		fundraiserNotFound(ctx)
 		return
 	}
+	if errors.Is(err, fundraiser.ErrClosed) {
+		handlers.Error(ctx, http.StatusConflict, err.Error())
+		return
+	}
 	if errors.Is(err, ledger.ErrInsufficientFunds) {
 		handlers.Error(ctx, http.StatusUnprocessableEntity, fundraiserAccountShortMessage)
 		return
@@ -206,10 +213,10 @@ func (h *Handler) Update(ctx *gin.Context) {
 // @Param id path int true "fundraiser id"
 // @Param body body avatar.UploadRequest true "logo content type and size in bytes (max 1 MiB)"
 // @Success 200 {object} avatar.UploadResponse
-// @Failure 400,401,403,404,500 {object} handlers.ErrorResponse
+// @Failure 400,401,403,404,409,500 {object} handlers.ErrorResponse
 // @Router /fundraisers/{id}/logo/upload-url [post]
 func (h *Handler) RequestLogoUpload(ctx *gin.Context) {
-	f, _, ok := h.fundraiserOfTreasurer(ctx)
+	f, ok := h.openFundraiserOfTreasurer(ctx)
 	if !ok {
 		return
 	}
@@ -223,7 +230,7 @@ func (h *Handler) RequestLogoUpload(ctx *gin.Context) {
 // @Failure 401,403,404,409,500 {object} handlers.ErrorResponse
 // @Router /fundraisers/{id}/logo/uploaded [post]
 func (h *Handler) ConfirmLogoUpload(ctx *gin.Context) {
-	f, _, ok := h.fundraiserOfTreasurer(ctx)
+	f, ok := h.openFundraiserOfTreasurer(ctx)
 	if !ok {
 		return
 	}
@@ -234,10 +241,10 @@ func (h *Handler) ConfirmLogoUpload(ctx *gin.Context) {
 // @Tags fundraisers
 // @Param id path int true "fundraiser id"
 // @Success 204
-// @Failure 401,403,404,500 {object} handlers.ErrorResponse
+// @Failure 401,403,404,409,500 {object} handlers.ErrorResponse
 // @Router /fundraisers/{id}/logo [delete]
 func (h *Handler) DeleteLogo(ctx *gin.Context) {
-	f, _, ok := h.fundraiserOfTreasurer(ctx)
+	f, ok := h.openFundraiserOfTreasurer(ctx)
 	if !ok {
 		return
 	}
@@ -250,7 +257,7 @@ func (h *Handler) DeleteLogo(ctx *gin.Context) {
 // @Param body body PayRequest true "child of the class and amount in grosze taken from the wallet; what is more than the child still owes comes back as change"
 // @Success 201 {object} PayResponse
 // @Failure 400,401,404,500 {object} handlers.ErrorResponse
-// @Failure 409 {object} handlers.ErrorResponse "child has already paid the whole amount"
+// @Failure 409 {object} handlers.ErrorResponse "child has already paid the whole amount, or the fundraiser is closed"
 // @Failure 422 {object} handlers.ErrorResponse "insufficient funds"
 // @Router /fundraisers/{id}/payments [post]
 func (h *Handler) Pay(ctx *gin.Context) {
@@ -279,7 +286,7 @@ func (h *Handler) Pay(ctx *gin.Context) {
 		fundraiserNotFound(ctx)
 		return
 	}
-	if errors.Is(err, fundraiser.ErrAlreadyPaid) {
+	if errors.Is(err, fundraiser.ErrAlreadyPaid) || errors.Is(err, fundraiser.ErrClosed) {
 		handlers.Error(ctx, http.StatusConflict, err.Error())
 		return
 	}
@@ -324,7 +331,7 @@ func (h *Handler) ListPayments(ctx *gin.Context) {
 // @Param childId path int true "child the current user paid for"
 // @Success 201 {object} WithdrawResponse "everything the current user still has paid for the child, given back to their wallet; what other parents paid stays"
 // @Failure 401,404,500 {object} handlers.ErrorResponse
-// @Failure 409 {object} handlers.ErrorResponse "nothing to withdraw for the child"
+// @Failure 409 {object} handlers.ErrorResponse "nothing to withdraw for the child, or the fundraiser is closed"
 // @Failure 422 {object} handlers.ErrorResponse "not enough money in the fundraiser account"
 // @Router /fundraisers/{id}/children/{childId}/withdraw [post]
 func (h *Handler) Withdraw(ctx *gin.Context) {
@@ -347,7 +354,7 @@ func (h *Handler) Withdraw(ctx *gin.Context) {
 		fundraiserNotFound(ctx)
 		return
 	}
-	if errors.Is(err, fundraiser.ErrNothingToWithdraw) {
+	if errors.Is(err, fundraiser.ErrNothingToWithdraw) || errors.Is(err, fundraiser.ErrClosed) {
 		handlers.Error(ctx, http.StatusConflict, err.Error())
 		return
 	}

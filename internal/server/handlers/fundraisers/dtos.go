@@ -69,6 +69,7 @@ type FundraiserResponse struct {
 	PaidOutAmount   int64         `json:"paidOutAmount" example:"3000"`
 	IBAN            string        `json:"iban" example:"PL27999000001234567890123456"`
 	Balance         int64         `json:"balance" example:"5000"`
+	ClosedAt        *time.Time    `json:"closedAt"`
 	IsTreasurer     bool          `json:"isTreasurer"`
 }
 
@@ -88,6 +89,7 @@ func NewFundraiserResponse(f *model.Fundraiser, userID int64, store storage.Stor
 		PaidOutAmount:   f.PaidOutAmount,
 		IBAN:            f.Account.IBAN,
 		Balance:         f.Account.Balance,
+		ClosedAt:        f.ClosedAt,
 		IsTreasurer:     f.Class.TreasurerID == userID,
 	}
 }

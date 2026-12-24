@@ -46,6 +46,7 @@ func (h *Handler) ListPayouts(ctx *gin.Context) {
 // @Param body body PayoutRequest true "amount in grosze moved from the fundraiser account to the wallet of the treasurer, and what it is for (max 140 characters)"
 // @Success 201 {object} PayoutResponse
 // @Failure 400,401,403,404,500 {object} handlers.ErrorResponse
+// @Failure 409 {object} handlers.ErrorResponse "fundraiser is closed"
 // @Failure 422 {object} handlers.ErrorResponse "not enough money in the fundraiser account"
 // @Router /fundraisers/{id}/payouts [post]
 func (h *Handler) CreatePayout(ctx *gin.Context) {
@@ -57,7 +58,7 @@ func (h *Handler) CreatePayout(ctx *gin.Context) {
 // @Param body body PayoutRequest true "amount in grosze moved from the wallet of the treasurer back to the fundraiser account, and why (max 140 characters)"
 // @Success 201 {object} PayoutResponse "the amount is negative"
 // @Failure 400,401,403,404,500 {object} handlers.ErrorResponse
-// @Failure 409 {object} handlers.ErrorResponse "cannot return more than was paid out"
+// @Failure 409 {object} handlers.ErrorResponse "cannot return more than was paid out, or the fundraiser is closed"
 // @Failure 422 {object} handlers.ErrorResponse "insufficient funds"
 // @Router /fundraisers/{id}/returns [post]
 func (h *Handler) CreateReturn(ctx *gin.Context) {
@@ -91,7 +92,7 @@ func (h *Handler) createPayout(ctx *gin.Context, create createPayoutFunc, insuff
 		fundraiserNotFound(ctx)
 		return
 	}
-	if errors.Is(err, fundraiser.ErrReturnExceedsPaidOut) {
+	if errors.Is(err, fundraiser.ErrReturnExceedsPaidOut) || errors.Is(err, fundraiser.ErrClosed) {
 		handlers.Error(ctx, http.StatusConflict, err.Error())
 		return
 	}

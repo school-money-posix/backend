@@ -80,7 +80,7 @@ func (repo *fundraiserRepository) withTotals() gorm.ChainInterface[model.Fundrai
 
 func (repo *fundraiserRepository) Update(ctx context.Context, id int64, details model.Fundraiser) (*model.Fundraiser, error) {
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		f, err := lockFundraiser(ctx, tx, id)
+		f, err := lockOpenFundraiser(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -158,7 +158,7 @@ func (repo *fundraiserRepository) SetLogoID(ctx context.Context, id int64, logoI
 func (repo *fundraiserRepository) Pay(ctx context.Context, params PayParams) (*PayResult, error) {
 	var payment PayResult
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		f, err := lockFundraiser(ctx, tx, params.FundraiserID)
+		f, err := lockOpenFundraiser(ctx, tx, params.FundraiserID)
 		if err != nil {
 			return err
 		}
@@ -278,7 +278,7 @@ func (repo *fundraiserRepository) ListPayments(ctx context.Context, id int64) ([
 func (repo *fundraiserRepository) Withdraw(ctx context.Context, params WithdrawParams) (*WithdrawResult, error) {
 	var withdrawal WithdrawResult
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		fundraiser, err := lockFundraiser(ctx, tx, params.FundraiserID)
+		fundraiser, err := lockOpenFundraiser(ctx, tx, params.FundraiserID)
 		if err != nil {
 			return err
 		}
@@ -321,13 +321,20 @@ func (repo *fundraiserRepository) Withdraw(ctx context.Context, params WithdrawP
 	return &withdrawal, nil
 }
 
-func lockFundraiser(ctx context.Context, tx *gorm.DB, id int64) (model.Fundraiser, error) {
-	return gorm.G[model.Fundraiser](
+func lockOpenFundraiser(ctx context.Context, tx *gorm.DB, id int64) (model.Fundraiser, error) {
+	fundraiser, err := gorm.G[model.Fundraiser](
 		tx,
 		clause.Locking{Strength: clause.LockingStrengthUpdate},
 	).
 		Where("id = ?", id).
 		First(ctx)
+	if err != nil {
+		return model.Fundraiser{}, err
+	}
+	if fundraiser.ClosedAt != nil {
+		return model.Fundraiser{}, ErrClosed
+	}
+	return fundraiser, nil
 }
 
 func paidFor(tx *gorm.DB, fundraiserID, childID int64) (int64, error) {
@@ -346,7 +353,7 @@ func RefundRemovedChild(ctx context.Context, tx *gorm.DB, classID, childID int64
 		tx,
 		clause.Locking{Strength: clause.LockingStrengthUpdate},
 	).
-		Where("class_id = ?", classID).
+		Where("class_id = ? AND closed_at IS NULL", classID).
 		Order("id").
 		Find(ctx)
 	if err != nil {

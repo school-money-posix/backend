@@ -14,6 +14,7 @@ var (
 	ErrAlreadyPaid          = errors.New("child has already paid the whole amount")
 	ErrNothingToWithdraw    = errors.New("nothing to withdraw for the child")
 	ErrReturnExceedsPaidOut = errors.New("cannot return more than was paid out")
+	ErrClosed               = errors.New("fundraiser is closed")
 )
 
 type FundraiserRepository interface {
@@ -29,6 +30,7 @@ type FundraiserRepository interface {
 	CreatePayout(ctx context.Context, params PayoutParams) (*model.FundraiserPayout, error)
 	CreateReturn(ctx context.Context, params PayoutParams) (*model.FundraiserPayout, error)
 	ListPayouts(ctx context.Context, id int64) ([]model.FundraiserPayout, error)
+	Close(ctx context.Context, id int64) (*model.Fundraiser, error)
 }
 
 type Child struct {

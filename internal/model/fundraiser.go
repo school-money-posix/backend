@@ -15,9 +15,10 @@ type Fundraiser struct {
 	AccountID       int64     `gorm:"not null;uniqueIndex"`
 	Account         Account   `gorm:"constraint:OnDelete:RESTRICT"`
 	CreatedAt       time.Time `gorm:"not null"`
-	ChildrenCount   int64     `gorm:"->;-:migration"`
-	CollectedAmount int64     `gorm:"->;-:migration"`
-	PaidOutAmount   int64     `gorm:"->;-:migration"`
+	ClosedAt        *time.Time
+	ChildrenCount   int64 `gorm:"->;-:migration"`
+	CollectedAmount int64 `gorm:"->;-:migration"`
+	PaidOutAmount   int64 `gorm:"->;-:migration"`
 }
 
 func (f *Fundraiser) TargetAmount() int64 {
