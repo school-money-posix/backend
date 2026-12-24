@@ -228,3 +228,37 @@ func NewPayoutResponse(payout *model.FundraiserPayout) PayoutResponse {
 		CreatedAt: payout.CreatedAt,
 	}
 }
+
+type SurplusRefundPreviewResponse struct {
+	Child      PersonResponse `json:"child"`
+	PaidBy     PersonResponse `json:"paidBy"`
+	PaidAmount int64          `json:"paidAmount" example:"4000"`
+	Amount     int64          `json:"amount" example:"222"`
+}
+
+func NewSurplusRefundPreviewResponse(preview *fundraiser.SurplusRefundPreview, store storage.Storage) SurplusRefundPreviewResponse {
+	return SurplusRefundPreviewResponse{
+		Child:      newChildResponse(&preview.Child, store),
+		PaidBy:     newUserResponse(&preview.PaidBy, store),
+		PaidAmount: preview.PaidAmount,
+		Amount:     preview.Amount,
+	}
+}
+
+type SurplusRefundResponse struct {
+	ID        int64          `json:"id"`
+	Child     PersonResponse `json:"child"`
+	PaidBy    PersonResponse `json:"paidBy"`
+	Amount    int64          `json:"amount" example:"222"`
+	CreatedAt time.Time      `json:"createdAt"`
+}
+
+func NewSurplusRefundResponse(refund *fundraiser.SurplusRefund, store storage.Storage) SurplusRefundResponse {
+	return SurplusRefundResponse{
+		ID:        refund.ID,
+		Child:     newChildResponse(&refund.Child, store),
+		PaidBy:    newUserResponse(&refund.PaidBy, store),
+		Amount:    refund.Amount,
+		CreatedAt: refund.CreatedAt,
+	}
+}

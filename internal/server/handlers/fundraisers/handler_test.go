@@ -66,6 +66,9 @@ type fakeFundraisers struct {
 	returned    []fundraiser.PayoutParams
 	payouts     []model.FundraiserPayout
 	closeErr    error
+	surplusErr  error
+	previews    []fundraiser.SurplusRefundPreview
+	refunds     []fundraiser.SurplusRefund
 	fundraisers map[int64]*model.Fundraiser
 	nextID      int64
 }
@@ -200,6 +203,14 @@ func (f *fakeFundraisers) Close(_ context.Context, id int64) (*model.Fundraiser,
 	closed := f.fundraisers[id]
 	closed.ClosedAt = &paidAt
 	return closed, nil
+}
+
+func (f *fakeFundraisers) PreviewSurplusRefunds(_ context.Context, id int64) ([]fundraiser.SurplusRefundPreview, error) {
+	return f.previews, f.surplusErr
+}
+
+func (f *fakeFundraisers) ListSurplusRefunds(_ context.Context, id int64) ([]fundraiser.SurplusRefund, error) {
+	return f.refunds, f.surplusErr
 }
 
 type fakeClasses struct{}

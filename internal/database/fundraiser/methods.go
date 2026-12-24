@@ -257,15 +257,9 @@ func (repo *fundraiserRepository) ListPayments(ctx context.Context, id int64) ([
 	for _, p := range payments {
 		wallets = append(wallets, p.PayerWalletID())
 	}
-	users, err := gorm.G[model.User](repo.db).
-		Where("wallet_account_id IN ?", wallets).
-		Find(ctx)
+	byWallet, err := repo.usersByWallet(ctx, wallets)
 	if err != nil {
 		return nil, err
-	}
-	byWallet := make(map[int64]model.User, len(users))
-	for _, u := range users {
-		byWallet[*u.WalletAccountID] = u
 	}
 
 	list := make([]Payment, 0, len(payments))
@@ -273,6 +267,20 @@ func (repo *fundraiserRepository) ListPayments(ctx context.Context, id int64) ([
 		list = append(list, Payment{FundraiserPayment: p, PaidBy: byWallet[p.PayerWalletID()]})
 	}
 	return list, nil
+}
+
+func (repo *fundraiserRepository) usersByWallet(ctx context.Context, walletIDs []int64) (map[int64]model.User, error) {
+	users, err := gorm.G[model.User](repo.db).
+		Where("wallet_account_id IN ?", walletIDs).
+		Find(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byWallet := make(map[int64]model.User, len(users))
+	for _, user := range users {
+		byWallet[*user.WalletAccountID] = user
+	}
+	return byWallet, nil
 }
 
 func (repo *fundraiserRepository) Withdraw(ctx context.Context, params WithdrawParams) (*WithdrawResult, error) {

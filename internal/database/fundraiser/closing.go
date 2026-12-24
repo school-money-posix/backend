@@ -2,6 +2,7 @@ package fundraiser
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"school-money-posix/backend/internal/database/ledger"
@@ -27,9 +28,6 @@ func (repo *fundraiserRepository) Close(ctx context.Context, id int64) (*model.F
 		}
 
 		for _, share := range splitSurplus(account.Balance, payments) {
-			if share.amount == 0 {
-				continue
-			}
 			if err := refundSurplus(ctx, tx, fundraiser, share); err != nil {
 				return err
 			}
@@ -48,6 +46,7 @@ func (repo *fundraiserRepository) Close(ctx context.Context, id int64) (*model.F
 type surplusShare struct {
 	child    model.Child
 	walletID int64
+	paid     int64
 	amount   int64
 }
 
@@ -56,14 +55,20 @@ func splitSurplus(surplus int64, payments []model.FundraiserPayment) []surplusSh
 	var paid []int64
 	for _, childPayments := range groupByChildAndPayer(payments) {
 		for _, payer := range childPayments.payers {
-			shares = append(shares, surplusShare{child: childPayments.child, walletID: payer.walletID})
+			shares = append(shares, surplusShare{
+				child:    childPayments.child,
+				walletID: payer.walletID,
+				paid:     payer.amount,
+			})
 			paid = append(paid, payer.amount)
 		}
 	}
 	for position, amount := range util.SplitProportionally(surplus, paid) {
 		shares[position].amount = amount
 	}
-	return shares
+	return slices.DeleteFunc(shares, func(share surplusShare) bool {
+		return share.amount == 0
+	})
 }
 
 func refundSurplus(ctx context.Context, tx *gorm.DB, fundraiser model.Fundraiser, share surplusShare) error {

@@ -100,7 +100,12 @@ Money that is paid out can't be refunded until the treasurer returns it. If the 
 
 `POST /fundraisers/{id}/close` closes the fundraiser for good and returns it with `closedAt`, which is `null` while it is open. Only the treasurer can do it. In the same transaction everything left in the account goes back to the wallets of the payers, split in proportion to how much each of them paid for each child, with the grosze left over given out like above; the transfers have "Surplus refund for …" and the child's name as details. These refunds are kept apart from the payments, so `collectedAmount` and the `paidAmount` and `status` of every child stay as they were. A closed fundraiser can still be read, but every change to it, its money or its logo returns `409`. Removing a child from the class refunds nothing from closed fundraisers. `childrenCount`, `targetAmount` and `children` still follow the class after closing.
 
-Note for the frontend: a payout is not linked to an invoice. Where Figma 5.2, 5.3 and 5.9 show an invoice number next to a payout, leave it out and show the `title`.
+`GET /fundraisers/{id}/surplus-refunds/preview` shows the treasurer what closing now would give back, before they confirm it: for every payer and child the `paidAmount` and the refunded `amount`. It moves no money and is `409` once the fundraiser is closed. `GET /fundraisers/{id}/surplus-refunds` lists what was given back at closing for everyone in the class, in the same order, and is empty while the fundraiser is open. Both leave out payers who get nothing.
+
+Notes for the frontend, where Figma differs from this API:
+
+- A payout is not linked to an invoice. Where Figma 5.2, 5.3 and 5.9 show an invoice number next to a payout, leave it out and show the `title`.
+- Figma 5.6 shows an external account as the target of a payout. The money goes to the treasurer's wallet, and only an external transfer from there leaves the app.
 
 ### Admin users
 

@@ -33,7 +33,9 @@ type fundraiserStore interface {
 	CreatePayout(ctx context.Context, params fundraiser.PayoutParams) (*model.FundraiserPayout, error)
 	CreateReturn(ctx context.Context, params fundraiser.PayoutParams) (*model.FundraiserPayout, error)
 	ListPayouts(ctx context.Context, id int64) ([]model.FundraiserPayout, error)
+	PreviewSurplusRefunds(ctx context.Context, id int64) ([]fundraiser.SurplusRefundPreview, error)
 	Close(ctx context.Context, id int64) (*model.Fundraiser, error)
+	ListSurplusRefunds(ctx context.Context, id int64) ([]fundraiser.SurplusRefund, error)
 }
 
 type classStore interface {
@@ -69,7 +71,9 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g.GET("/:id/payouts", h.ListPayouts)
 	g.POST("/:id/payouts", h.CreatePayout)
 	g.POST("/:id/returns", h.CreateReturn)
+	g.GET("/:id/surplus-refunds/preview", h.PreviewSurplusRefunds)
 	g.POST("/:id/close", h.Close)
+	g.GET("/:id/surplus-refunds", h.ListSurplusRefunds)
 }
 
 // @Tags fundraisers

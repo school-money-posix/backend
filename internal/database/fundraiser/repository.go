@@ -30,7 +30,9 @@ type FundraiserRepository interface {
 	CreatePayout(ctx context.Context, params PayoutParams) (*model.FundraiserPayout, error)
 	CreateReturn(ctx context.Context, params PayoutParams) (*model.FundraiserPayout, error)
 	ListPayouts(ctx context.Context, id int64) ([]model.FundraiserPayout, error)
+	PreviewSurplusRefunds(ctx context.Context, id int64) ([]SurplusRefundPreview, error)
 	Close(ctx context.Context, id int64) (*model.Fundraiser, error)
+	ListSurplusRefunds(ctx context.Context, id int64) ([]SurplusRefund, error)
 }
 
 type Child struct {
@@ -72,6 +74,18 @@ type PayoutParams struct {
 	TreasurerID  int64
 	Amount       int64
 	Title        string
+}
+
+type SurplusRefundPreview struct {
+	Child      model.Child
+	PaidBy     model.User
+	PaidAmount int64
+	Amount     int64
+}
+
+type SurplusRefund struct {
+	model.FundraiserSurplusRefund
+	PaidBy model.User
 }
 
 type fundraiserRepository struct {
