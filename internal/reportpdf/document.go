@@ -49,10 +49,12 @@ const (
 	Positive
 	Badge
 	PositiveBadge
+	WarningBadge
+	NegativeBadge
 )
 
 func (s Style) isBadge() bool {
-	return s == Badge || s == PositiveBadge
+	return s == Badge || s == PositiveBadge || s == WarningBadge || s == NegativeBadge
 }
 
 //go:embed assets/Inter-Regular.ttf
@@ -85,6 +87,10 @@ const (
 	gray   color = 0xF4F4F5
 	green  color = 0x16A34A
 	mint   color = 0xF0FDF4
+	amber  color = 0xB45309
+	cream  color = 0xFFFBEB
+	red    color = 0xB91C1C
+	rose   color = 0xFEF2F2
 	white  color = 0xFFFFFF
 )
 

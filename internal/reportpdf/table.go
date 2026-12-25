@@ -138,14 +138,19 @@ func (r *renderer) row(cols []Column, row tableRow, font string, size float64) {
 	for i, cell := range row.cells {
 		col := cols[i]
 		fg := ink
-		if cell.Style == Positive || cell.Style == PositiveBadge {
+		if cell.Style == Positive {
 			fg = green
 		}
 		switch {
 		case cell.Style.isBadge():
 			fill := gray
-			if cell.Style == PositiveBadge {
-				fill = mint
+			switch cell.Style {
+			case PositiveBadge:
+				fg, fill = green, mint
+			case WarningBadge:
+				fg, fill = amber, cream
+			case NegativeBadge:
+				fg, fill = red, rose
 			}
 			w := r.measure(cell.Text, font, size) + 16
 			r.box(x, r.y+(h-14)/2, w, 14, 7, fill, fill)

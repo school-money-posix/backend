@@ -31,6 +31,7 @@ type FundraiserRepository interface {
 	SetLogoID(ctx context.Context, id int64, logoID *string) (*string, error)
 	Pay(ctx context.Context, params PayParams) (*PayResult, error)
 	ListPayments(ctx context.Context, id int64) ([]PaymentWithPayer, error)
+	ListPaymentsForChild(ctx context.Context, childID int64, fundraiserIDs []int64) ([]PaymentWithPayer, error)
 	Withdraw(ctx context.Context, params WithdrawParams) (*WithdrawResult, error)
 	CreatePayout(ctx context.Context, params PayoutParams) (*fundraisermodel.Payout, error)
 	CreateReturn(ctx context.Context, params PayoutParams) (*fundraisermodel.Payout, error)
