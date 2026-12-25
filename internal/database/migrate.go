@@ -25,6 +25,7 @@ func Migrate(db *gorm.DB) error {
 		&fundraiser.Fundraiser{},
 		&fundraiser.Payment{},
 		&fundraiser.Payout{},
+		&fundraiser.Invoice{},
 	)
 }
 
