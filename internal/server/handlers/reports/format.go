@@ -87,10 +87,10 @@ func dateRange(start, end time.Time) string {
 	return start.Format(format) + "–" + end.Format(date)
 }
 
-func money(grosze int64) string {
-	whole := strconv.FormatInt(grosze/100, 10)
+func money(amount int64) string {
+	whole := strconv.FormatInt(amount/100, 10)
 	for i := len(whole) - 3; i > 0; i -= 3 {
 		whole = whole[:i] + "\u00a0" + whole[i:]
 	}
-	return fmt.Sprintf("%s,%02d\u00a0zł", whole, grosze%100)
+	return fmt.Sprintf("%s,%02d\u00a0zł", whole, amount%100)
 }

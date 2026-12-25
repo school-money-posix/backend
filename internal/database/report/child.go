@@ -42,7 +42,8 @@ func (r *Repository) Child(ctx context.Context, id, userID int64, now time.Time)
 				return nil
 			}).
 			Preload("Membership.Class.Treasurer", nil).
-			Where("id = ?", id).First(ctx)
+			Where("id = ?", id).
+			First(ctx)
 		if err != nil {
 			return err
 		}
@@ -69,7 +70,9 @@ func (r *Repository) Child(ctx context.Context, id, userID int64, now time.Time)
 		} else {
 			query = query.Where("class_id = ?", classID)
 		}
-		funds, err := query.Order("id DESC").Find(ctx)
+		funds, err := query.
+			Order("id DESC").
+			Find(ctx)
 		if err != nil || len(funds) == 0 {
 			return err
 		}

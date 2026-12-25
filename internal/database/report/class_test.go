@@ -79,7 +79,11 @@ func createClass(t *testing.T, db *gorm.DB, treasurerID int64) *model.Class {
 func join(t *testing.T, db *gorm.DB, c *model.Class, parentID int64, name string, approved bool) int64 {
 	t.Helper()
 	child := model.Child{FirstName: name, LastName: "Nowak", BirthDate: time.Date(2018, 1, 1, 0, 0, 0, 0, time.UTC), Parents: []model.User{{ID: parentID}}}
-	if err := db.Omit("Parents.*").Create(&child).Error; err != nil {
+	err := db.
+		Omit("Parents.*").
+		Create(&child).
+		Error
+	if err != nil {
 		t.Fatal(err)
 	}
 	classes := class.NewClassRepository(db)
@@ -227,7 +231,11 @@ func closeAt(t *testing.T, db *gorm.DB, id int64, at time.Time) {
 	if _, err := fundsAt(db, at).Close(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Model(&fundraisermodel.Fundraiser{ID: id}).Update("closed_at", at).Error; err != nil {
+	err := db.
+		Model(&fundraisermodel.Fundraiser{ID: id}).
+		Update("closed_at", at).
+		Error
+	if err != nil {
 		t.Fatal(err)
 	}
 }
