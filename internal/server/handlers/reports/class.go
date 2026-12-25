@@ -29,10 +29,7 @@ func classDocument(r *report.ClassReport) reportpdf.Document {
 	if r.HasEarlierActivity {
 		doc.Note = earlierActivityNote
 	}
-	if r.ClosingRefunds > 0 {
-		doc.Cards = append(doc.Cards, reportpdf.Fact{Label: "Closing refunds", Value: money(r.ClosingRefunds)})
-	}
-	doc.Cards = append(doc.Cards, reportpdf.Fact{Label: "Fundraiser accounts balance", Value: money(r.Balance)})
+	addReportTotal(&doc, r.ClosingRefunds, "Fundraiser accounts balance", r.Balance)
 	return doc
 }
 

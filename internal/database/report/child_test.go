@@ -157,6 +157,29 @@ func TestChildReportFollowsTheChildButLimitsEachTreasurerToTheirClass(t *testing
 	}
 }
 
+func TestChildReportExcludesSiblingPaymentsAndEarlierActivity(t *testing.T) {
+	ctx, db := t.Context(), dbtest.DB(t)
+	treasurer, parent := createUser(t, db, "Anna"), createUser(t, db, "Piotr")
+	c := createClass(t, db, treasurer.ID)
+	jan := join(t, db, c, parent.ID, "Jan", true)
+	ola := join(t, db, c, parent.ID, "Ola", true)
+	deposit(t, db, parent)
+	august := fundsAt(db, september.AddDate(0, -1, 0))
+	trip := createFund(t, august, c.ID, "Trip", nil)
+	pay(t, august, trip.ID, ola, parent.ID, 7500)
+	pay(t, fundsAt(db, september), trip.ID, jan, parent.ID, 1000)
+
+	got, err := report.NewReportRepository(db).Child(ctx, jan, parent.ID, september)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.HasEarlierActivity || got.TotalPayments != 1000 || got.AmountDue != 9000 ||
+		len(got.Fundraisers) != 1 || got.Fundraisers[0].Paid != 1000 || len(got.Operations) != 1 ||
+		got.Operations[0].Description != "Payment for Jan Nowak · Trip · Piotr Nowak" || got.Operations[0].Amount != 1000 {
+		t.Fatalf("expected only Jan's September payment: %+v", got)
+	}
+}
+
 func TestChildReportWarsawCutoffAndZeroPaidRows(t *testing.T) {
 	ctx, db := t.Context(), dbtest.DB(t)
 	treasurer, parent := createUser(t, db, "Anna"), createUser(t, db, "Piotr")

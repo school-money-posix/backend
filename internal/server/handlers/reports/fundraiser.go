@@ -14,7 +14,7 @@ func fundraiserDocument(r *report.FundraiserReport) reportpdf.Document {
 		Kind: "Fundraiser report", Title: r.Goal, Subtitle: "Class " + r.Class + " · " + r.School,
 		GeneratedAt: r.GeneratedAt.Format(date + ", 15:04"),
 		Facts: []reportpdf.Fact{
-			{Label: "Dates", Value: dateRange(r.StartDate, r.EndDate)},
+			{Label: "Dates", Value: dateRange(r.StartDate, r.EndDate), SingleLine: true},
 			{Label: "Treasurer", Value: r.Treasurer},
 			{Label: "Amount per child", Value: money(r.AmountPerChild)},
 			{Label: "Status", Value: status},
@@ -25,10 +25,7 @@ func fundraiserDocument(r *report.FundraiserReport) reportpdf.Document {
 		},
 		Tables: []reportpdf.Table{childrenTable(r), operationsTable("Operations", r.Operations, r.GeneratedAt.Location())},
 	}
-	if r.ClosingRefunds > 0 {
-		doc.Cards = append(doc.Cards, reportpdf.Fact{Label: "Closing refunds", Value: money(r.ClosingRefunds)})
-	}
-	doc.Cards = append(doc.Cards, reportpdf.Fact{Label: "Fundraiser account balance", Value: money(r.Balance)})
+	addReportTotal(&doc, r.ClosingRefunds, "Fundraiser account balance", r.Balance)
 	return doc
 }
 

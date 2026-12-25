@@ -13,6 +13,14 @@ import (
 const date = "02.01.2006"
 const earlierActivityNote = "Totals include activity before 1 September for the fundraisers shown."
 
+// Keep the total last so the PDF highlights it even when there are closing refunds.
+func addReportTotal(doc *reportpdf.Document, closingRefunds int64, label string, amount int64) {
+	if closingRefunds > 0 {
+		doc.Cards = append(doc.Cards, reportpdf.Fact{Label: "Closing refunds", Value: money(closingRefunds)})
+	}
+	doc.Cards = append(doc.Cards, reportpdf.Fact{Label: label, Value: money(amount)})
+}
+
 func amountDue(c report.Contribution) string {
 	if !c.Payable {
 		return "—"
@@ -21,10 +29,10 @@ func amountDue(c report.Contribution) string {
 }
 
 func paymentStatus(paid, price int64) reportpdf.Cell {
-	switch {
-	case fundraisermodel.PaidInFull(paid, price):
+	switch fundraisermodel.PaymentStatusFor(paid, price) {
+	case fundraisermodel.PaymentStatusPaid:
 		return reportpdf.Cell{Text: "Paid", Style: reportpdf.PositiveBadge}
-	case paid > 0:
+	case fundraisermodel.PaymentStatusPartial:
 		return reportpdf.Cell{Text: "Partially paid", Style: reportpdf.WarningBadge}
 	default:
 		return reportpdf.Cell{Text: "Unpaid", Style: reportpdf.NegativeBadge}

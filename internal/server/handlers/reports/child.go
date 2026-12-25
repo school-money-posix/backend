@@ -30,10 +30,7 @@ func childDocument(r *report.ChildReport) reportpdf.Document {
 	if r.HasEarlierActivity {
 		doc.Note = earlierActivityNote
 	}
-	if r.ClosingRefunds > 0 {
-		doc.Cards = append(doc.Cards, reportpdf.Fact{Label: "Closing refunds", Value: money(r.ClosingRefunds)})
-	}
-	doc.Cards = append(doc.Cards, reportpdf.Fact{Label: "Amount due", Value: money(r.AmountDue)})
+	addReportTotal(&doc, r.ClosingRefunds, "Amount due", r.AmountDue)
 	return doc
 }
 

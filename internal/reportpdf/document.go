@@ -20,6 +20,7 @@ type Document struct {
 
 type Fact struct {
 	Label, Value string
+	SingleLine   bool // Fit the value to its column instead of wrapping it.
 }
 
 type Table struct {
@@ -162,6 +163,10 @@ func (r *renderer) facts(facts []Fact, note string) {
 	values := make([][]string, len(facts))
 	maxLines := 1
 	for i, fact := range facts {
+		if fact.SingleLine {
+			values[i] = []string{fact.Value}
+			continue
+		}
 		values[i] = r.wrap(fact.Value, normal, body, w-18)
 		maxLines = max(maxLines, len(values[i]))
 	}
@@ -182,7 +187,8 @@ func (r *renderer) facts(facts []Fact, note string) {
 			x := margin + float64(i)*w
 			r.text(facts[i].Label, x, r.y, normal, small, muted)
 			for j, line := range lines[start:min(end, len(lines))] {
-				r.text(line, x, r.y+spacing*float64(j+1), normal, body, ink)
+				size := r.fit(line, normal, body, w-18)
+				r.text(line, x, r.y+spacing*float64(j+1), normal, size, ink)
 			}
 		}
 		r.y += height

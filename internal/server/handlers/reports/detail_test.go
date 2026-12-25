@@ -81,6 +81,37 @@ func TestFundraiserReportPDF(t *testing.T) {
 	checkSettlement(t, text)
 }
 
+func TestFundraiserReportKeepsCrossYearDatesOnOneLine(t *testing.T) {
+	base := class3B(t)
+	data := &report.FundraiserReport{
+		Goal: "Trip", Class: base.Name, School: base.School, Treasurer: base.Treasurer, GeneratedAt: base.GeneratedAt,
+		StartDate:      time.Date(2026, 9, 28, 0, 0, 0, 0, time.UTC),
+		EndDate:        time.Date(2027, 6, 28, 0, 0, 0, 0, time.UTC),
+		AmountPerChild: 4000,
+	}
+	text := detailText(t, fakeStore{fundraiser: data}, "fundraisers", "fundraiser-report-Trip-2026-12-08.pdf")
+	expectText(t, text, "Dates 28.09.2026–28.06.2027")
+}
+
+func TestLongChildNameIsCompleteInBothReports(t *testing.T) {
+	base := class3B(t)
+	const name = "Małgorzata Aleksandra Zofia Katarzyna Kowalska-Wiśniewska Nowak"
+	child := &report.ChildReport{Name: name, GeneratedAt: base.GeneratedAt, PeriodStart: base.PeriodStart}
+	text := detailText(t, fakeStore{child: child}, "children", "child-report-Małgorzata-Aleksandra-Zofia-Katarzyna-Kowalska-Wiś-2026-12-08.pdf")
+	expectText(t, text, name+" No class")
+
+	fund := &report.FundraiserReport{
+		Goal: "Trip", Class: base.Name, School: base.School, Treasurer: base.Treasurer, GeneratedAt: base.GeneratedAt,
+		StartDate: base.Fundraisers[0].StartDate, EndDate: base.Fundraisers[0].EndDate, AmountPerChild: 4000,
+		TotalPayments: 1000, Balance: 1000, AmountDue: 3000,
+		Children: []report.FundraiserChild{{
+			Name: name, Contribution: report.Contribution{Paid: 1000, AmountDue: 3000, Payable: true},
+		}},
+	}
+	text = detailText(t, fakeStore{fundraiser: fund}, "fundraisers", "fundraiser-report-Trip-2026-12-08.pdf")
+	expectText(t, text, name+" 10,00 zł 30,00 zł Partially paid")
+}
+
 func TestChildReportPDFWithoutApprovalKeepsQualifyingHistory(t *testing.T) {
 	base := class3B(t)
 	data := &report.ChildReport{Name: "Jan Nowak", GeneratedAt: base.GeneratedAt, PeriodStart: base.PeriodStart}
