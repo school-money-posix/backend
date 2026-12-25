@@ -54,10 +54,6 @@ const (
 	NegativeBadge
 )
 
-func (s Style) isBadge() bool {
-	return s == Badge || s == PositiveBadge || s == WarningBadge || s == NegativeBadge
-}
-
 //go:embed assets/Inter-Regular.ttf
 var regular []byte
 
@@ -94,6 +90,23 @@ const (
 	rose   color = 0xFEF2F2
 	white  color = 0xFFFFFF
 )
+
+func (s Style) colors() (text, fill color, badge bool) {
+	switch s {
+	case Positive:
+		return green, 0, false
+	case Badge:
+		return ink, gray, true
+	case PositiveBadge:
+		return green, mint, true
+	case WarningBadge:
+		return amber, cream, true
+	case NegativeBadge:
+		return red, rose, true
+	default:
+		return ink, 0, false
+	}
+}
 
 func (c color) rgb() (uint8, uint8, uint8) {
 	return uint8(c >> 16), uint8(c >> 8), uint8(c)

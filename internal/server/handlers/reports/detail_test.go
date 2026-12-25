@@ -81,16 +81,17 @@ func TestFundraiserReportPDF(t *testing.T) {
 	checkSettlement(t, text)
 }
 
-func TestFundraiserReportKeepsCrossYearDatesOnOneLine(t *testing.T) {
+func TestFundraiserReportKeepsDatesAndAmountsTogether(t *testing.T) {
 	base := class3B(t)
 	data := &report.FundraiserReport{
 		Goal: "Trip", Class: base.Name, School: base.School, Treasurer: base.Treasurer, GeneratedAt: base.GeneratedAt,
 		StartDate:      time.Date(2026, 9, 28, 0, 0, 0, 0, time.UTC),
 		EndDate:        time.Date(2027, 6, 28, 0, 0, 0, 0, time.UTC),
-		AmountPerChild: 4000,
+		AmountPerChild: 289500,
 	}
-	text := detailText(t, fakeStore{fundraiser: data}, "fundraisers", "fundraiser-report-Trip-2026-12-08.pdf")
-	expectText(t, text, "Dates 28.09.2026–28.06.2027")
+	rec := requestReport(t, testHandler(fakeStore{fundraiser: data}), "fundraisers", "3", 7)
+	pages := readPDF(t, rec, "fundraiser-report-Trip-2026-12-08.pdf")
+	expectText(t, pages[0], "Dates\n28.09.2026–28.06.2027", "Amount per child\n2\u00a0895,00\u00a0zł")
 }
 
 func TestLongChildNameIsCompleteInBothReports(t *testing.T) {

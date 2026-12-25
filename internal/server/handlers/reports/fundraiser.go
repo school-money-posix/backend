@@ -16,7 +16,7 @@ func fundraiserDocument(r *report.FundraiserReport) reportpdf.Document {
 		Facts: []reportpdf.Fact{
 			{Label: "Dates", Value: dateRange(r.StartDate, r.EndDate), SingleLine: true},
 			{Label: "Treasurer", Value: r.Treasurer},
-			{Label: "Amount per child", Value: money(r.AmountPerChild)},
+			{Label: "Amount per child", Value: money(r.AmountPerChild), SingleLine: true},
 			{Label: "Status", Value: status},
 		},
 		Cards: []reportpdf.Fact{

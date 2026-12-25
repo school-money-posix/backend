@@ -33,25 +33,23 @@ type fakeStore struct {
 	err        error
 }
 
-func (s fakeStore) Class(_ context.Context, id, userID int64, now time.Time) (*report.ClassReport, error) {
+func lookupReport[T any](id, userID int64, now time.Time, data *T, err error) (*T, error) {
 	if id != 3 || userID != 7 || !now.Equal(generated) {
 		return nil, gorm.ErrRecordNotFound
 	}
-	return s.data, s.err
+	return data, err
+}
+
+func (s fakeStore) Class(_ context.Context, id, userID int64, now time.Time) (*report.ClassReport, error) {
+	return lookupReport(id, userID, now, s.data, s.err)
 }
 
 func (s fakeStore) Fundraiser(_ context.Context, id, userID int64, now time.Time) (*report.FundraiserReport, error) {
-	if id != 3 || userID != 7 || !now.Equal(generated) {
-		return nil, gorm.ErrRecordNotFound
-	}
-	return s.fundraiser, s.err
+	return lookupReport(id, userID, now, s.fundraiser, s.err)
 }
 
 func (s fakeStore) Child(_ context.Context, id, userID int64, now time.Time) (*report.ChildReport, error) {
-	if id != 3 || userID != 7 || !now.Equal(generated) {
-		return nil, gorm.ErrRecordNotFound
-	}
-	return s.child, s.err
+	return lookupReport(id, userID, now, s.child, s.err)
 }
 
 func (s fakeStore) IsBlocked(_ context.Context, id int64) (bool, error) {
