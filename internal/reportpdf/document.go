@@ -20,6 +20,7 @@ type Document struct {
 
 type Fact struct {
 	Label, Value string
+	SingleLine   bool // Fit the value to its column instead of wrapping it.
 }
 
 type Table struct {
@@ -49,11 +50,9 @@ const (
 	Positive
 	Badge
 	PositiveBadge
+	WarningBadge
+	NegativeBadge
 )
-
-func (s Style) isBadge() bool {
-	return s == Badge || s == PositiveBadge
-}
 
 //go:embed assets/Inter-Regular.ttf
 var regular []byte
@@ -85,8 +84,29 @@ const (
 	gray   color = 0xF4F4F5
 	green  color = 0x16A34A
 	mint   color = 0xF0FDF4
+	amber  color = 0xB45309
+	cream  color = 0xFFFBEB
+	red    color = 0xB91C1C
+	rose   color = 0xFEF2F2
 	white  color = 0xFFFFFF
 )
+
+func (s Style) colors() (text, fill color, badge bool) {
+	switch s {
+	case Positive:
+		return green, 0, false
+	case Badge:
+		return ink, gray, true
+	case PositiveBadge:
+		return green, mint, true
+	case WarningBadge:
+		return amber, cream, true
+	case NegativeBadge:
+		return red, rose, true
+	default:
+		return ink, 0, false
+	}
+}
 
 func (c color) rgb() (uint8, uint8, uint8) {
 	return uint8(c >> 16), uint8(c >> 8), uint8(c)
@@ -156,6 +176,10 @@ func (r *renderer) facts(facts []Fact, note string) {
 	values := make([][]string, len(facts))
 	maxLines := 1
 	for i, fact := range facts {
+		if fact.SingleLine {
+			values[i] = []string{fact.Value}
+			continue
+		}
 		values[i] = r.wrap(fact.Value, normal, body, w-18)
 		maxLines = max(maxLines, len(values[i]))
 	}
@@ -176,7 +200,8 @@ func (r *renderer) facts(facts []Fact, note string) {
 			x := margin + float64(i)*w
 			r.text(facts[i].Label, x, r.y, normal, small, muted)
 			for j, line := range lines[start:min(end, len(lines))] {
-				r.text(line, x, r.y+spacing*float64(j+1), normal, body, ink)
+				size := r.fit(line, normal, body, w-18)
+				r.text(line, x, r.y+spacing*float64(j+1), normal, size, ink)
 			}
 		}
 		r.y += height

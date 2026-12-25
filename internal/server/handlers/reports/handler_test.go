@@ -27,15 +27,29 @@ import (
 var generated = time.Date(2026, 12, 8, 9, 15, 0, 0, time.UTC)
 
 type fakeStore struct {
-	data *report.ClassReport
-	err  error
+	data       *report.ClassReport
+	fundraiser *report.FundraiserReport
+	child      *report.ChildReport
+	err        error
 }
 
-func (s fakeStore) Class(_ context.Context, id, userID int64, now time.Time) (*report.ClassReport, error) {
+func lookupReport[T any](id, userID int64, now time.Time, data *T, err error) (*T, error) {
 	if id != 3 || userID != 7 || !now.Equal(generated) {
 		return nil, gorm.ErrRecordNotFound
 	}
-	return s.data, s.err
+	return data, err
+}
+
+func (s fakeStore) Class(_ context.Context, id, userID int64, now time.Time) (*report.ClassReport, error) {
+	return lookupReport(id, userID, now, s.data, s.err)
+}
+
+func (s fakeStore) Fundraiser(_ context.Context, id, userID int64, now time.Time) (*report.FundraiserReport, error) {
+	return lookupReport(id, userID, now, s.fundraiser, s.err)
+}
+
+func (s fakeStore) Child(_ context.Context, id, userID int64, now time.Time) (*report.ChildReport, error) {
+	return lookupReport(id, userID, now, s.child, s.err)
 }
 
 func (s fakeStore) IsBlocked(_ context.Context, id int64) (bool, error) {
@@ -48,16 +62,16 @@ func testHandler(store fakeStore) *Handler {
 
 func download(t *testing.T, data *report.ClassReport) *httptest.ResponseRecorder {
 	t.Helper()
-	return requestReport(t, testHandler(fakeStore{data: data}), "3", 7)
+	return requestReport(t, testHandler(fakeStore{data: data}), "classes", "3", 7)
 }
 
-func requestReport(t *testing.T, h *Handler, id string, userID int64) *httptest.ResponseRecorder {
+func requestReport(t *testing.T, h *Handler, path, id string, userID int64) *httptest.ResponseRecorder {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	jwt := util.NewJWTManager([]byte("test-secret-of-at-least-32-bytes-long"), time.Minute)
 	router := gin.New()
 	h.RegisterRoutes(router.Group("/", middleware.Auth(jwt), middleware.NotBlocked(fakeStore{})))
-	req := httptest.NewRequest(http.MethodGet, "/classes/"+id+"/report", nil)
+	req := httptest.NewRequest(http.MethodGet, "/"+path+"/"+id+"/report", nil)
 	if userID != 0 {
 		token, err := jwt.Generate(userID, model.RoleUser)
 		if err != nil {
@@ -73,35 +87,39 @@ func requestReport(t *testing.T, h *Handler, id string, userID int64) *httptest.
 	return rec
 }
 
-func TestClassReportErrorsAreJSONWithoutAttachment(t *testing.T) {
-	for _, tc := range []struct {
-		name, id string
-		user     int64
-		err      error
-		status   int
-		message  string
-	}{
-		{"missing session", "3", 0, nil, 401, "missing access token"},
-		{"invalid session", "3", -1, nil, 401, "invalid access token"},
-		{"blocked", "99", 8, nil, 403, "account is blocked"},
-		{"unknown", "99", 7, nil, 404, "class not found"},
-		{"invalid id", "abc", 7, nil, 404, "class not found"},
-		{"no access", "3", 9, nil, 404, "class not found"},
-		{"data failure", "3", 7, errors.New("unavailable"), 500, "internal server error"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := testHandler(fakeStore{err: tc.err})
-			checkReportError(t, requestReport(t, h, tc.id, tc.user), tc.status, tc.message)
+func TestReportErrorsAreJSONWithoutAttachment(t *testing.T) {
+	for path, kind := range map[string]string{"classes": "class", "children": "child", "fundraisers": "fundraiser"} {
+		t.Run(path, func(t *testing.T) {
+			for _, tc := range []struct {
+				name, id string
+				user     int64
+				err      error
+				status   int
+				message  string
+			}{
+				{"missing session", "3", 0, nil, 401, "missing access token"},
+				{"invalid session", "3", -1, nil, 401, "invalid access token"},
+				{"blocked", "99", 8, nil, 403, "account is blocked"},
+				{"unknown", "99", 7, nil, 404, kind + " not found"},
+				{"invalid id", "abc", 7, nil, 404, kind + " not found"},
+				{"no access", "3", 9, nil, 404, kind + " not found"},
+				{"data failure", "3", 7, errors.New("unavailable"), 500, "internal server error"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					h := testHandler(fakeStore{err: tc.err})
+					checkReportError(t, requestReport(t, h, path, tc.id, tc.user), tc.status, tc.message)
+				})
+			}
+
+			t.Run("PDF generation failure", func(t *testing.T) {
+				h := testHandler(fakeStore{data: class3B(t), child: &report.ChildReport{}, fundraiser: &report.FundraiserReport{}})
+				h.render = func(reportpdf.Document) ([]byte, error) {
+					return []byte("%PDF-partial"), errors.New("render failed")
+				}
+				checkReportError(t, requestReport(t, h, path, "3", 7), 500, "internal server error")
+			})
 		})
 	}
-
-	t.Run("PDF generation failure", func(t *testing.T) {
-		h := testHandler(fakeStore{data: class3B(t)})
-		h.render = func(reportpdf.Document) ([]byte, error) {
-			return []byte("%PDF-partial"), errors.New("render failed")
-		}
-		checkReportError(t, requestReport(t, h, "3", 7), 500, "internal server error")
-	})
 }
 
 func checkReportError(t *testing.T, rec *httptest.ResponseRecorder, status int, message string) {
@@ -114,7 +132,7 @@ func checkReportError(t *testing.T, rec *httptest.ResponseRecorder, status int, 
 
 func readPDF(t *testing.T, rec *httptest.ResponseRecorder, filename string) []string {
 	t.Helper()
-	if rec.Code != 200 || rec.Header().Get("Content-Type") != "application/pdf" {
+	if rec.Code != 200 || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Content-Type") != "application/pdf" {
 		t.Fatalf("got %d %v, want PDF attachment", rec.Code, rec.Header())
 	}
 	disposition, params, err := mime.ParseMediaType(rec.Header().Get("Content-Disposition"))

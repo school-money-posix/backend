@@ -1,12 +1,9 @@
 package report
 
 import (
-	"cmp"
 	"context"
-	"database/sql"
 	"slices"
 	"time"
-	_ "time/tzdata"
 
 	"school-money-posix/backend/internal/database/class"
 	"school-money-posix/backend/internal/database/fundraiser"
@@ -15,14 +12,6 @@ import (
 
 	"gorm.io/gorm"
 )
-
-type Repository struct {
-	db *gorm.DB
-}
-
-func NewReportRepository(db *gorm.DB) *Repository {
-	return &Repository{db: db}
-}
 
 type ClassReport struct {
 	Name, School, Treasurer                              string
@@ -34,20 +23,6 @@ type ClassReport struct {
 	Operations                                           []Operation
 }
 
-type Operation struct {
-	At          time.Time
-	Description string
-	Amount      int64
-	transferID  int64
-}
-
-func newestFirst(a, b Operation) int {
-	if order := b.At.Compare(a.At); order != 0 {
-		return order
-	}
-	return cmp.Compare(b.transferID, a.transferID)
-}
-
 type ClassFundraiser struct {
 	Goal                            string
 	StartDate, EndDate              time.Time
@@ -56,22 +31,9 @@ type ClassFundraiser struct {
 	Closed                          bool
 }
 
-func schoolYearStart(now time.Time) time.Time {
-	year := now.Year()
-	if now.Month() < time.September {
-		year--
-	}
-	return time.Date(year, time.September, 1, 0, 0, 0, 0, now.Location())
-}
-
 func (r *Repository) Class(ctx context.Context, id, userID int64, now time.Time) (*ClassReport, error) {
-	warsaw, err := time.LoadLocation("Europe/Warsaw")
-	if err != nil {
-		return nil, err
-	}
-	now = now.In(warsaw)
 	var result ClassReport
-	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.snapshot(ctx, now, func(tx *gorm.DB, now time.Time) error {
 		c, err := class.NewClassRepository(tx).GetForUser(ctx, id, userID)
 		if err != nil {
 			return err
@@ -82,7 +44,7 @@ func (r *Repository) Class(ctx context.Context, id, userID int64, now time.Time)
 			PeriodStart:   schoolYearStart(now), GeneratedAt: now,
 		}
 		return result.loadFundraisers(ctx, fundraiser.NewFundraiserRepository(tx), id)
-	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -160,11 +122,7 @@ func (r *ClassReport) loadOperations(ctx context.Context, repo fundraiser.Fundra
 	}
 	for _, p := range payouts {
 		op := r.recordTransfer(p.Transfer, -p.Amount)
-		kind := "Payout: "
-		if p.Amount < 0 {
-			kind = "Return: "
-		}
-		op.Description = kind + p.Transfer.Details + " · " + goal
+		op.Description = payoutDescription(p) + " · " + goal
 		r.Operations = append(r.Operations, op)
 	}
 	return nil

@@ -248,10 +248,18 @@ func (repo *fundraiserRepository) Pay(ctx context.Context, params PayParams) (*P
 }
 
 func (repo *fundraiserRepository) ListPayments(ctx context.Context, id int64) ([]PaymentWithPayer, error) {
+	return repo.listPayments(ctx, "fundraiser_id = ?", id)
+}
+
+func (repo *fundraiserRepository) ListPaymentsForChild(ctx context.Context, childID int64, fundraiserIDs []int64) ([]PaymentWithPayer, error) {
+	return repo.listPayments(ctx, "child_id = ? AND fundraiser_id IN ?", childID, fundraiserIDs)
+}
+
+func (repo *fundraiserRepository) listPayments(ctx context.Context, filter string, args ...any) ([]PaymentWithPayer, error) {
 	payments, err := gorm.G[fundraisermodel.Payment](repo.db).
 		Preload("Child", nil).
 		Preload("Transfer", nil).
-		Where("fundraiser_id = ?", id).
+		Where(filter, args...).
 		Order("id DESC").
 		Find(ctx)
 	if err != nil {

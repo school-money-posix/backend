@@ -105,7 +105,7 @@ func (r *renderer) layoutRows(t Table) []tableRow {
 		n := 1
 		height := float64(rowHeight)
 		for i, cell := range cells {
-			if cell.Style.isBadge() {
+			if _, _, badge := cell.Style.colors(); badge {
 				height = 34
 			} else if t.Columns[i].Wrap {
 				lines[i] = r.wrap(cell.Text, normal, small, t.Columns[i].width())
@@ -137,16 +137,9 @@ func (r *renderer) row(cols []Column, row tableRow, font string, size float64) {
 	y := r.y + h/2 + size/3
 	for i, cell := range row.cells {
 		col := cols[i]
-		fg := ink
-		if cell.Style == Positive || cell.Style == PositiveBadge {
-			fg = green
-		}
+		fg, fill, badge := cell.Style.colors()
 		switch {
-		case cell.Style.isBadge():
-			fill := gray
-			if cell.Style == PositiveBadge {
-				fill = mint
-			}
+		case badge:
 			w := r.measure(cell.Text, font, size) + 16
 			r.box(x, r.y+(h-14)/2, w, 14, 7, fill, fill)
 			r.text(cell.Text, x+8, y, font, size, fg)

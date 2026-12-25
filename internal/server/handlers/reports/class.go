@@ -3,13 +3,10 @@ package reports
 import (
 	"fmt"
 	"strconv"
-	"time"
 
 	"school-money-posix/backend/internal/database/report"
 	"school-money-posix/backend/internal/reportpdf"
 )
-
-const date = "02.01.2006"
 
 func classDocument(r *report.ClassReport) reportpdf.Document {
 	year := r.PeriodStart.Year()
@@ -27,15 +24,12 @@ func classDocument(r *report.ClassReport) reportpdf.Document {
 			{Label: "Total payments", Value: money(r.TotalPayments)},
 			{Label: "Total payouts", Value: money(r.TotalPayouts)},
 		},
-		Tables: []reportpdf.Table{fundraisersTable(r), operationsTable(r.Operations, r.GeneratedAt.Location())},
+		Tables: []reportpdf.Table{fundraisersTable(r), operationsTable("Recent operations", r.Operations, r.GeneratedAt.Location())},
 	}
 	if r.HasEarlierActivity {
-		doc.Note = "Totals include activity before 1 September for the fundraisers shown."
+		doc.Note = earlierActivityNote
 	}
-	if r.ClosingRefunds > 0 {
-		doc.Cards = append(doc.Cards, reportpdf.Fact{Label: "Closing refunds", Value: money(r.ClosingRefunds)})
-	}
-	doc.Cards = append(doc.Cards, reportpdf.Fact{Label: "Fundraiser accounts balance", Value: money(r.Balance)})
+	addReportTotal(&doc, r.ClosingRefunds, "Fundraiser accounts balance", r.Balance)
 	return doc
 }
 
@@ -64,44 +58,4 @@ func fundraisersTable(r *report.ClassReport) reportpdf.Table {
 		})
 	}
 	return table
-}
-
-func operationsTable(operations []report.Operation, zone *time.Location) reportpdf.Table {
-	table := reportpdf.Table{
-		Title: "Recent operations",
-		Empty: "No operations yet.",
-		Columns: []reportpdf.Column{
-			{Title: "Date", Share: 14},
-			{Title: "Description", Share: 65, Wrap: true},
-			{Title: "Amount", Share: 21, Right: true},
-		},
-	}
-	for _, op := range operations {
-		var amount reportpdf.Cell
-		if op.Amount > 0 {
-			amount = reportpdf.Cell{Text: "+" + money(op.Amount), Style: reportpdf.Positive}
-		} else {
-			amount.Text = "−" + money(-op.Amount)
-		}
-		table.Rows = append(table.Rows, []reportpdf.Cell{
-			{Text: op.At.In(zone).Format(date)}, {Text: op.Description}, amount,
-		})
-	}
-	return table
-}
-
-func dateRange(start, end time.Time) string {
-	format := "02.01"
-	if start.Year() != end.Year() {
-		format = date
-	}
-	return start.Format(format) + "–" + end.Format(date)
-}
-
-func money(grosze int64) string {
-	whole := strconv.FormatInt(grosze/100, 10)
-	for i := len(whole) - 3; i > 0; i -= 3 {
-		whole = whole[:i] + "\u00a0" + whole[i:]
-	}
-	return fmt.Sprintf("%s,%02d\u00a0zł", whole, grosze%100)
 }
