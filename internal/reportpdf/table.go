@@ -20,10 +20,10 @@ func (r *renderer) table(t Table) {
 	}
 
 	var top float64
-	for i, row := range t.Rows {
-		lines, height := r.layoutRow(t.Columns, row)
-		needed := height
-		if i == len(t.Rows)-1 && len(t.Total) > 0 {
+	rows := r.layoutRows(t)
+	for i, row := range rows {
+		needed := row.height
+		if i == len(rows)-1 && len(t.Total) > 0 {
 			needed += totalHeight
 		}
 		if i == 0 {
@@ -33,24 +33,24 @@ func (r *renderer) table(t Table) {
 			r.page()
 			top = r.heading(t, needed)
 		}
-		r.row(t.Columns, row, lines, height, normal, small)
+		r.row(t.Columns, row, normal, small)
 	}
 	if len(t.Total) > 0 {
 		r.shade(totalHeight, false)
-		r.row(t.Columns, t.Total, nil, totalHeight, strong, body)
+		r.row(t.Columns, tableRow{cells: t.Total, height: totalHeight}, strong, body)
 	}
 	r.outline(top)
 }
 
 func (r *renderer) heading(t Table, firstRowHeight float64) float64 {
-	if r.y+46+headingHeight+firstRowHeight > bottom {
+	if r.y != margin && r.y+46+headingHeight+firstRowHeight > bottom {
 		r.page()
 	}
-	if r.y == margin {
-		r.y -= 20
+	if r.y != margin {
+		r.y += 20
 	}
-	r.text(t.Title, margin, r.y+32, normal, 12.5, ink)
-	r.y += 46
+	r.text(t.Title, margin, r.y+12, normal, 12.5, ink)
+	r.y += 26
 	top := r.y
 	r.shade(headingHeight, true)
 	x := float64(margin + padding)
@@ -87,32 +87,60 @@ func (r *renderer) shade(h float64, top bool) {
 	r.pdf.RectFromUpperLeftWithStyle(margin, y, width, h/2, "F")
 }
 
-func (r *renderer) layoutRow(cols []Column, cells []Cell) ([][]string, float64) {
-	lines := make([][]string, len(cells))
-	height := float64(rowHeight)
-	for i, cell := range cells {
-		if cell.Style == Badge || cell.Style == PositiveBadge {
-			height = max(height, 34)
-		} else if cols[i].Wrap {
-			lines[i] = r.wrap(cell.Text, normal, small, cols[i].width())
-			height = max(height, rowHeight+float64(len(lines[i])-1)*lineHeight)
-		}
-	}
-	return lines, height
+type tableRow struct {
+	cells  []Cell
+	lines  [][]string
+	height float64
 }
 
-func (r *renderer) row(cols []Column, cells []Cell, lines [][]string, h float64, font string, size float64) {
+func (r *renderer) layoutRows(t Table) []tableRow {
+	// Even a single very long description can exceed a page. Continue just
+	// the wrapped columns so dates, amounts and badges are printed once.
+	const maxLines = 1 + (bottom-margin-26-headingHeight-totalHeight-rowHeight)/lineHeight
+	var rows []tableRow
+	for _, cells := range t.Rows {
+		lines := make([][]string, len(cells))
+		n := 1
+		height := float64(rowHeight)
+		for i, cell := range cells {
+			if cell.Style.isBadge() {
+				height = 34
+			} else if t.Columns[i].Wrap {
+				lines[i] = r.wrap(cell.Text, normal, small, t.Columns[i].width())
+				n = max(n, len(lines[i]))
+			}
+		}
+		for start := 0; start < n; start += maxLines {
+			part := tableRow{cells: cells, lines: make([][]string, len(cells))}
+			if start > 0 {
+				part.cells = make([]Cell, len(cells))
+			}
+			end := min(start+maxLines, n)
+			for i, wrapped := range lines {
+				if len(wrapped) > start {
+					part.lines[i] = wrapped[start:min(end, len(wrapped))]
+				}
+			}
+			part.height = max(height, rowHeight+float64(end-start-1)*lineHeight)
+			rows = append(rows, part)
+		}
+	}
+	return rows
+}
+
+func (r *renderer) row(cols []Column, row tableRow, font string, size float64) {
 	r.rule(r.y)
+	h, lines := row.height, row.lines
 	x := float64(margin + padding)
 	y := r.y + h/2 + size/3
-	for i, cell := range cells {
+	for i, cell := range row.cells {
 		col := cols[i]
 		fg := ink
 		if cell.Style == Positive || cell.Style == PositiveBadge {
 			fg = green
 		}
 		switch {
-		case cell.Style == Badge || cell.Style == PositiveBadge:
+		case cell.Style.isBadge():
 			fill := gray
 			if cell.Style == PositiveBadge {
 				fill = mint

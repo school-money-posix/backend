@@ -246,3 +246,41 @@ func TestLongClassReportKeepsAllRowsWithHeadingsAndTheTotal(t *testing.T) {
 		}
 	}
 }
+
+func TestVeryLongValuesContinueOnNumberedPages(t *testing.T) {
+	data := class3B(t)
+	data.Treasurer = strings.Repeat("Ś", 2200)
+	data.HasEarlierActivity = true
+	data.Fundraisers[2].Goal = "Bilet" + strings.Repeat("\n", 90) + "Zoo"
+	data.Operations = []report.Operation{
+		{At: generated, Description: "Payment for " + strings.Repeat("Ą", 4800) + " Nowak · Bilet Zoo", Amount: 1234},
+	}
+	rec := download(t, fakeStore{data: data}, "3", 7)
+	pages := readPDF(t, rec, "class-report-3B-2026-12-08.pdf")
+	var peoplePages, operationPages int
+	for i, page := range pages {
+		if strings.Contains(page, "Ś") {
+			peoplePages++
+		}
+		if strings.Contains(page, "Ą") {
+			operationPages++
+			if !strings.Contains(strings.Join(strings.Fields(page), " "), "Date Description Amount") {
+				t.Fatalf("operation missing column headings on page %d", i+1)
+			}
+		}
+		body, _, footer := strings.Cut(page, "SchoolMoney · generated automatically.")
+		if !footer || strings.TrimSpace(body) == "" {
+			t.Fatalf("blank page or missing footer on page %d", i+1)
+		}
+	}
+	text := strings.Join(pages, " ")
+	if peoplePages < 2 || strings.Count(text, "Ś") != 2200 || strings.Count(text, "Totals include activity") != 1 {
+		t.Errorf("long facts and period note did not continue across pages")
+	}
+	if operationPages < 2 || strings.Count(text, "Ą") != 4800 || strings.Count(text, "+12,34\u00a0zł") != 1 {
+		t.Errorf("long operation did not continue across pages with a single amount")
+	}
+	if !strings.Contains(strings.Join(strings.Fields(text), " "), "Bilet Zoo 01.09–30.09.2026") {
+		t.Error("lost the final fundraiser")
+	}
+}

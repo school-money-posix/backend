@@ -10,6 +10,7 @@ import (
 
 	"school-money-posix/backend/internal/database/class"
 	"school-money-posix/backend/internal/database/fundraiser"
+	fundraisermodel "school-money-posix/backend/internal/model/fundraiser"
 
 	"gorm.io/gorm"
 )
@@ -99,7 +100,7 @@ func (r *ClassReport) loadFundraisers(ctx context.Context, repo fundraiser.Fundr
 		}
 		var paid int64
 		for _, child := range children {
-			if child.PaidAmount >= f.AmountPerChild {
+			if fundraisermodel.PaidInFull(child.PaidAmount, f.AmountPerChild) {
 				paid++
 			}
 		}

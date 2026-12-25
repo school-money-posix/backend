@@ -4,6 +4,7 @@ package reportpdf
 import (
 	_ "embed"
 	"fmt"
+	"strings"
 
 	"github.com/signintech/gopdf"
 )
@@ -47,6 +48,10 @@ const (
 	Badge
 	PositiveBadge
 )
+
+func (s Style) isBadge() bool {
+	return s == Badge || s == PositiveBadge
+}
 
 //go:embed assets/Inter-Regular.ttf
 var regular []byte
@@ -137,31 +142,53 @@ func (r *renderer) header(doc Document, logo gopdf.ImageHolder) {
 	r.y += 6
 	r.paragraph(doc.Subtitle, normal, body, 14, muted)
 	r.y += 31
+	r.facts(doc.Facts, doc.Note)
+}
 
-	if r.y+15 > bottom {
-		r.page()
-		r.y += 12
+func (r *renderer) facts(facts []Fact, note string) {
+	if len(facts) == 0 {
+		return
 	}
+	const spacing = 15
+	w := (width + 18) / float64(len(facts))
+	values := make([][]string, len(facts))
 	maxLines := 1
-	for i, fact := range doc.Facts {
-		w := (width + 18) / float64(len(doc.Facts))
-		x := margin + float64(i)*w
-		r.text(fact.Label, x, r.y, normal, small, muted)
-		lines := r.wrap(fact.Value, normal, body, w-18)
-		maxLines = max(maxLines, len(lines))
-		for j, line := range lines {
-			r.text(line, x, r.y+15*float64(j+1), normal, body, ink)
+	for i, fact := range facts {
+		values[i] = r.wrap(fact.Value, normal, body, w-18)
+		maxLines = max(maxLines, len(values[i]))
+	}
+	// Reserve room for the note below the last line of the tallest fact.
+	const noteSpace = 18
+	const pageLines = (bottom - margin - 12 - noteSpace) / spacing
+	for start := 0; start < maxLines; start += pageLines {
+		end := min(start+pageLines, maxLines)
+		height := float64(end-start) * spacing
+		if r.y+height+noteSpace > bottom {
+			r.page()
+			r.y += 12
 		}
+		for i, lines := range values {
+			if start >= len(lines) && start != 0 {
+				continue
+			}
+			x := margin + float64(i)*w
+			r.text(facts[i].Label, x, r.y, normal, small, muted)
+			for j, line := range lines[start:min(end, len(lines))] {
+				r.text(line, x, r.y+spacing*float64(j+1), normal, body, ink)
+			}
+		}
+		r.y += height
 	}
-	r.y += 15*float64(maxLines) + 22
-	if doc.Note != "" {
-		r.y -= 4
-		r.text(doc.Note, margin, r.y, normal, small, muted)
-		r.y += 22
+	if note != "" {
+		r.y += noteSpace
+		r.text(note, margin, r.y, normal, small, muted)
 	}
+	r.y += 22
 }
 
 func (r *renderer) wrap(s, font string, size, w float64) []string {
+	// Layout controls line breaks, including for pasted multi-line names and goals.
+	s = strings.Join(strings.Fields(s), " ")
 	if s == "" {
 		return nil
 	}

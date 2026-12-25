@@ -105,7 +105,7 @@ const (
 
 func paymentStatus(paidAmount, amountPerChild int64) PaymentStatus {
 	switch {
-	case paidAmount >= amountPerChild:
+	case fundraisermodel.PaidInFull(paidAmount, amountPerChild):
 		return PaymentStatusPaid
 	case paidAmount > 0:
 		return PaymentStatusPartial
