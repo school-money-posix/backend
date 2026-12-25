@@ -34,7 +34,7 @@ func New(ctx context.Context, cfg config.StorageConfig) (*Storage, error) {
 		publicURL: publicURL,
 	}
 
-	for _, bucket := range []string{storage.UploadsBucket, storage.AvatarsBucket} {
+	for _, bucket := range []string{storage.UploadsBucket, storage.AvatarsBucket, storage.InvoicesBucket} {
 		if _, err := s.client.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(bucket)}); err != nil {
 			return nil, fmt.Errorf("head bucket %q: %w", bucket, err)
 		}
@@ -65,6 +65,17 @@ func (s *Storage) PresignPut(ctx context.Context, bucket, key, contentType strin
 		return "", err
 	}
 	return req.URL, nil
+}
+
+func (s *Storage) PresignGet(ctx context.Context, bucket, key string, ttl time.Duration) (string, error) {
+	request, err := s.presigner.PresignGetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(bucket),
+		Key:    aws.String(key),
+	}, s3.WithPresignExpires(ttl))
+	if err != nil {
+		return "", err
+	}
+	return request.URL, nil
 }
 
 func (s *Storage) Copy(ctx context.Context, srcBucket, srcKey, dstBucket, dstKey string) error {

@@ -150,6 +150,10 @@ func (f *fakeStore) PresignPut(_ context.Context, bucket, key, _ string, _ int64
 	return testStorageURL + "upload/" + f.presigned, nil
 }
 
+func (f *fakeStore) PresignGet(_ context.Context, bucket, key string, _ time.Duration) (string, error) {
+	return testStorageURL + "download/" + bucket + "/" + key, nil
+}
+
 func (f *fakeStore) Copy(_ context.Context, srcBucket, srcKey, dstBucket, dstKey string) error {
 	if !f.objects[srcBucket+"/"+srcKey] {
 		return storage.ErrNotFound

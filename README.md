@@ -13,7 +13,7 @@ docker compose up --build
 
 ### File storage
 
-SeaweedFS starts with two buckets: `uploads` is private and its objects expire 15 minutes after they are written; `avatars` can be read by anyone, but only the backend can write to it. The backend's S3 credentials and the access rules are in `seaweedfs/s3.json`.
+SeaweedFS starts with three buckets: `uploads` is private and its objects expire 15 minutes after they are written; `avatars` can be read by anyone, but only the backend can write to it; `invoices` is private, and its files are downloaded through temporary links signed by the backend. The backend's S3 credentials and the access rules are in `seaweedfs/s3.json`.
 
 ### Admin account
 
