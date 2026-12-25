@@ -26,10 +26,11 @@ type reportStore interface {
 type Handler struct {
 	reports reportStore
 	now     func() time.Time
+	render  func(reportpdf.Document) ([]byte, error)
 }
 
 func NewHandler(reports reportStore, now func() time.Time) *Handler {
-	return &Handler{reports: reports, now: now}
+	return &Handler{reports: reports, now: now, render: reportpdf.Render}
 }
 
 func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
@@ -67,7 +68,7 @@ func (h *Handler) Class(ctx *gin.Context) {
 		handlers.InternalError(ctx, "load class report", err)
 		return
 	}
-	pdf, err := reportpdf.Render(classDocument(data))
+	pdf, err := h.render(classDocument(data))
 	if err != nil {
 		handlers.InternalError(ctx, "generate class report", err)
 		return

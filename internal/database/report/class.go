@@ -10,6 +10,7 @@ import (
 
 	"school-money-posix/backend/internal/database/class"
 	"school-money-posix/backend/internal/database/fundraiser"
+	"school-money-posix/backend/internal/model"
 	fundraisermodel "school-money-posix/backend/internal/model/fundraiser"
 
 	"gorm.io/gorm"
@@ -121,6 +122,14 @@ func (r *ClassReport) loadFundraisers(ctx context.Context, repo fundraiser.Fundr
 	return nil
 }
 
+// Check every transfer before grouping closing refunds and keeping only the latest rows.
+func (r *ClassReport) recordTransfer(transfer model.Transfer, amount int64) Operation {
+	if transfer.CreatedAt.Before(r.PeriodStart) {
+		r.HasEarlierActivity = true
+	}
+	return Operation{At: transfer.CreatedAt, transferID: transfer.ID, Amount: amount}
+}
+
 func (r *ClassReport) loadOperations(ctx context.Context, repo fundraiser.FundraiserRepository, id int64, goal string) error {
 	payments, err := repo.ListPayments(ctx, id)
 	if err != nil {
@@ -129,10 +138,7 @@ func (r *ClassReport) loadOperations(ctx context.Context, repo fundraiser.Fundra
 	// Each fundraiser has at most one closing, even if several have the same goal.
 	var closing Operation
 	for _, p := range payments {
-		op := Operation{At: p.Transfer.CreatedAt, transferID: p.TransferID, Amount: p.Amount}
-		if op.At.Before(r.PeriodStart) {
-			r.HasEarlierActivity = true
-		}
+		op := r.recordTransfer(p.Transfer, p.Amount)
 		if !p.IsClosingRefund {
 			op.Description = p.Transfer.Details + " · " + goal
 			r.Operations = append(r.Operations, op)
@@ -153,17 +159,13 @@ func (r *ClassReport) loadOperations(ctx context.Context, repo fundraiser.Fundra
 		return err
 	}
 	for _, p := range payouts {
-		if p.Transfer.CreatedAt.Before(r.PeriodStart) {
-			r.HasEarlierActivity = true
-		}
+		op := r.recordTransfer(p.Transfer, -p.Amount)
 		kind := "Payout: "
 		if p.Amount < 0 {
 			kind = "Return: "
 		}
-		r.Operations = append(r.Operations, Operation{
-			At: p.Transfer.CreatedAt, transferID: p.TransferID, Amount: -p.Amount,
-			Description: kind + p.Transfer.Details + " · " + goal,
-		})
+		op.Description = kind + p.Transfer.Details + " · " + goal
+		r.Operations = append(r.Operations, op)
 	}
 	return nil
 }

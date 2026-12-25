@@ -3,6 +3,8 @@ package reportpdf
 const (
 	padding       = 12
 	gutter        = 10
+	tableGap      = 20
+	titleHeight   = 26
 	headingHeight = 25
 	rowHeight     = 31
 	totalHeight   = 34
@@ -43,14 +45,14 @@ func (r *renderer) table(t Table) {
 }
 
 func (r *renderer) heading(t Table, firstRowHeight float64) float64 {
-	if r.y != margin && r.y+46+headingHeight+firstRowHeight > bottom {
-		r.page()
-	}
 	if r.y != margin {
-		r.y += 20
+		r.y += tableGap
+		if r.y+titleHeight+headingHeight+firstRowHeight > bottom {
+			r.page()
+		}
 	}
 	r.text(t.Title, margin, r.y+12, normal, 12.5, ink)
-	r.y += 26
+	r.y += titleHeight
 	top := r.y
 	r.shade(headingHeight, true)
 	x := float64(margin + padding)
@@ -96,7 +98,7 @@ type tableRow struct {
 func (r *renderer) layoutRows(t Table) []tableRow {
 	// Even a single very long description can exceed a page. Continue just
 	// the wrapped columns so dates, amounts and badges are printed once.
-	const maxLines = 1 + (bottom-margin-26-headingHeight-totalHeight-rowHeight)/lineHeight
+	const maxLines = 1 + (bottom-margin-titleHeight-headingHeight-totalHeight-rowHeight)/lineHeight
 	var rows []tableRow
 	for _, cells := range t.Rows {
 		lines := make([][]string, len(cells))

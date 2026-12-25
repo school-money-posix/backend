@@ -14,6 +14,7 @@ import (
 
 	"school-money-posix/backend/internal/database/report"
 	"school-money-posix/backend/internal/model"
+	"school-money-posix/backend/internal/reportpdf"
 	"school-money-posix/backend/internal/server/cookies"
 	"school-money-posix/backend/internal/server/middleware"
 	"school-money-posix/backend/internal/util"
@@ -41,12 +42,21 @@ func (s fakeStore) IsBlocked(_ context.Context, id int64) (bool, error) {
 	return id == 8, nil
 }
 
-func download(t *testing.T, store fakeStore, id string, userID int64) *httptest.ResponseRecorder {
+func testHandler(store fakeStore) *Handler {
+	return NewHandler(store, func() time.Time { return generated })
+}
+
+func download(t *testing.T, data *report.ClassReport) *httptest.ResponseRecorder {
+	t.Helper()
+	return requestReport(t, testHandler(fakeStore{data: data}), "3", 7)
+}
+
+func requestReport(t *testing.T, h *Handler, id string, userID int64) *httptest.ResponseRecorder {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	jwt := util.NewJWTManager([]byte("test-secret-of-at-least-32-bytes-long"), time.Minute)
 	router := gin.New()
-	NewHandler(store, func() time.Time { return generated }).RegisterRoutes(router.Group("/", middleware.Auth(jwt), middleware.NotBlocked(store)))
+	h.RegisterRoutes(router.Group("/", middleware.Auth(jwt), middleware.NotBlocked(fakeStore{})))
 	req := httptest.NewRequest(http.MethodGet, "/classes/"+id+"/report", nil)
 	if userID != 0 {
 		token, err := jwt.Generate(userID, model.RoleUser)
@@ -80,12 +90,25 @@ func TestClassReportErrorsAreJSONWithoutAttachment(t *testing.T) {
 		{"data failure", "3", 7, errors.New("unavailable"), 500, "internal server error"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := download(t, fakeStore{err: tc.err}, tc.id, tc.user)
-			if rec.Code != tc.status || rec.Body.String() != `{"error":"`+tc.message+`"}` ||
-				!strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") || rec.Header().Get("Content-Disposition") != "" {
-				t.Fatalf("got %d %v %s", rec.Code, rec.Header(), rec.Body.String())
-			}
+			h := testHandler(fakeStore{err: tc.err})
+			checkReportError(t, requestReport(t, h, tc.id, tc.user), tc.status, tc.message)
 		})
+	}
+
+	t.Run("PDF generation failure", func(t *testing.T) {
+		h := testHandler(fakeStore{data: class3B(t)})
+		h.render = func(reportpdf.Document) ([]byte, error) {
+			return []byte("%PDF-partial"), errors.New("render failed")
+		}
+		checkReportError(t, requestReport(t, h, "3", 7), 500, "internal server error")
+	})
+}
+
+func checkReportError(t *testing.T, rec *httptest.ResponseRecorder, status int, message string) {
+	t.Helper()
+	if rec.Code != status || rec.Body.String() != `{"error":"`+message+`"}` ||
+		!strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") || rec.Header().Get("Content-Disposition") != "" {
+		t.Fatalf("got %d %v %s", rec.Code, rec.Header(), rec.Body.String())
 	}
 }
 
@@ -139,7 +162,7 @@ func class3B(t *testing.T) *report.ClassReport {
 }
 
 func TestClassReportPDF(t *testing.T) {
-	rec := download(t, fakeStore{data: class3B(t)}, "3", 7)
+	rec := download(t, class3B(t))
 	pages := readPDF(t, rec, "class-report-3B-2026-12-08.pdf")
 	if len(pages) != 1 {
 		t.Fatalf("got %d pages, want one", len(pages))
@@ -171,7 +194,7 @@ func TestEmptyClassStillHasAReport(t *testing.T) {
 	data.ChildrenCount = 0
 	data.TotalPayments, data.TotalPayouts, data.Balance = 0, 0, 0
 	data.Fundraisers, data.Operations = nil, nil
-	rec := download(t, fakeStore{data: data}, "3", 7)
+	rec := download(t, data)
 	pages := readPDF(t, rec, "class-report-3B-2026-12-08.pdf")
 	if len(pages) != 1 || !strings.Contains(pages[0], "No fundraisers in this class yet.") || !strings.Contains(pages[0], "No operations yet.") {
 		t.Fatalf("want both empty tables on one page, got %v", pages)
@@ -181,11 +204,26 @@ func TestEmptyClassStillHasAReport(t *testing.T) {
 func TestClassNameIsSafeInTheAttachmentAndReadableInTheReport(t *testing.T) {
 	data := class3B(t)
 	data.Name = "Łódź 3\"B/🍀\\A\n" + strings.Repeat("Ż", 60)
-	rec := download(t, fakeStore{data: data}, "3", 7)
+	rec := download(t, data)
 	pages := readPDF(t, rec, "class-report-Łódź-3-B-🍀-A-"+strings.Repeat("Ż", 37)+"-2026-12-08.pdf")
 	text := strings.Join(pages, "")
 	if !strings.Contains(text, "Łódź 3\"B/ \\A") || strings.Contains(text, "🍀") || strings.Count(text, "Ż") != 60 {
 		t.Fatalf("want full Polish name with a space for the emoji: %s", text)
+	}
+}
+
+func TestClassReportReplacesEmojiWithSpacesBeforeWrapping(t *testing.T) {
+	data := class3B(t)
+	data.Name = "3❤️B"
+	data.Treasurer = "Łukasz☀️Żak"
+	data.Fundraisers[0].Goal = "Teatr™1️⃣nr 12"
+	data.Operations[0].Description = "Payout: Bilet👩🏽‍🏫nr 12 · Teatr"
+	pages := readPDF(t, download(t, data), "class-report-3❤️B-2026-12-08.pdf")
+	text := strings.Join(pages, "\n")
+	for _, want := range []string{"Report of class 3 B", "Łukasz Żak", "Teatr™ nr 12", "Payout: Bilet nr 12 · Teatr"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in PDF: %s", want, text)
+		}
 	}
 }
 
@@ -206,7 +244,7 @@ func TestLongClassReportKeepsAllRowsWithHeadingsAndTheTotal(t *testing.T) {
 		{At: generated, Description: "Closing refunds · Zbiórka 01", Amount: -10000000},
 		{At: time.Date(2026, 8, 31, 22, 0, 0, 0, time.UTC), Description: "Return: Bilety · Zbiórka 02", Amount: 1001},
 	}
-	rec := download(t, fakeStore{data: data}, "3", 7)
+	rec := download(t, data)
 	pages := readPDF(t, rec, "class-report-3B-2026-12-08.pdf")
 	if len(pages) < 2 {
 		t.Fatal("expected several pages")
@@ -255,7 +293,7 @@ func TestVeryLongValuesContinueOnNumberedPages(t *testing.T) {
 	data.Operations = []report.Operation{
 		{At: generated, Description: "Payment for " + strings.Repeat("Ą", 4800) + " Nowak · Bilet Zoo", Amount: 1234},
 	}
-	rec := download(t, fakeStore{data: data}, "3", 7)
+	rec := download(t, data)
 	pages := readPDF(t, rec, "class-report-3B-2026-12-08.pdf")
 	var peoplePages, operationPages int
 	for i, page := range pages {

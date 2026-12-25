@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/signintech/gopdf"
+	"github.com/zmwangx/emojiregexp"
 )
 
 type Document struct {
@@ -187,6 +188,15 @@ func (r *renderer) facts(facts []Fact, note string) {
 }
 
 func (r *renderer) wrap(s, font string, size, w float64) []string {
+	// Replace whole sequences before measuring, even when Inter has the base glyph.
+	s = emojiregexp.EmojiRegexp.ReplaceAllStringFunc(s, func(match string) string {
+		switch match {
+		case "©", "®", "™": // Keep plain text marks in names and titles.
+			return match
+		default:
+			return " "
+		}
+	})
 	// Layout controls line breaks, including for pasted multi-line names and goals.
 	s = strings.Join(strings.Fields(s), " ")
 	if s == "" {
