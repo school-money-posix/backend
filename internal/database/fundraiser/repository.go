@@ -3,6 +3,7 @@ package fundraiser
 import (
 	"context"
 	"errors"
+	"time"
 
 	"school-money-posix/backend/internal/model"
 	fundraisermodel "school-money-posix/backend/internal/model/fundraiser"
@@ -23,12 +24,14 @@ var (
 type FundraiserRepository interface {
 	Create(ctx context.Context, f fundraisermodel.Fundraiser) (*fundraisermodel.Fundraiser, error)
 	ListForUser(ctx context.Context, userID int64) ([]fundraisermodel.Fundraiser, error)
+	ListForClassSince(ctx context.Context, classID int64, since time.Time) ([]fundraisermodel.Fundraiser, error)
 	GetForUser(ctx context.Context, id, userID int64) (*fundraisermodel.Fundraiser, error)
 	Update(ctx context.Context, id int64, details fundraisermodel.Fundraiser) (*fundraisermodel.Fundraiser, error)
 	ListChildren(ctx context.Context, id int64) ([]Child, error)
 	SetLogoID(ctx context.Context, id int64, logoID *string) (*string, error)
 	Pay(ctx context.Context, params PayParams) (*PayResult, error)
 	ListPayments(ctx context.Context, id int64) ([]PaymentWithPayer, error)
+	ListPaymentsForChild(ctx context.Context, childID int64, fundraiserIDs []int64) ([]PaymentWithPayer, error)
 	Withdraw(ctx context.Context, params WithdrawParams) (*WithdrawResult, error)
 	CreatePayout(ctx context.Context, params PayoutParams) (*fundraisermodel.Payout, error)
 	CreateReturn(ctx context.Context, params PayoutParams) (*fundraisermodel.Payout, error)

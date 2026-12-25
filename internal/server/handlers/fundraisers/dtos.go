@@ -95,25 +95,6 @@ func NewFundraiserResponse(f *fundraisermodel.Fundraiser, userID int64, store st
 	}
 }
 
-type PaymentStatus string
-
-const (
-	PaymentStatusUnpaid  PaymentStatus = "unpaid"
-	PaymentStatusPartial PaymentStatus = "partial"
-	PaymentStatusPaid    PaymentStatus = "paid"
-)
-
-func paymentStatus(paidAmount, amountPerChild int64) PaymentStatus {
-	switch {
-	case paidAmount >= amountPerChild:
-		return PaymentStatusPaid
-	case paidAmount > 0:
-		return PaymentStatusPartial
-	default:
-		return PaymentStatusUnpaid
-	}
-}
-
 type PersonResponse struct {
 	ID        int64   `json:"id"`
 	FirstName string  `json:"firstName"`
@@ -131,9 +112,9 @@ func newUserResponse(u *model.User, store storage.Storage) PersonResponse {
 
 type ChildResponse struct {
 	PersonResponse
-	PaidAmount int64         `json:"paidAmount" example:"3500"`
-	Status     PaymentStatus `json:"status" enums:"unpaid,partial,paid"`
-	HasLeft    bool          `json:"hasLeft"`
+	PaidAmount int64                         `json:"paidAmount" example:"3500"`
+	Status     fundraisermodel.PaymentStatus `json:"status" enums:"unpaid,partial,paid"`
+	HasLeft    bool                          `json:"hasLeft"`
 }
 
 type FundraiserDetailsResponse struct {
@@ -151,7 +132,7 @@ func NewFundraiserDetailsResponse(f *fundraisermodel.Fundraiser, children []fund
 		resp.Children = append(resp.Children, ChildResponse{
 			PersonResponse: newChildResponse(&c.Child, store),
 			PaidAmount:     c.PaidAmount,
-			Status:         paymentStatus(c.PaidAmount, f.AmountPerChild),
+			Status:         fundraisermodel.PaymentStatusFor(c.PaidAmount, f.AmountPerChild),
 			HasLeft:        c.HasLeft,
 		})
 	}
@@ -185,29 +166,29 @@ func NewPaymentResponse(p *fundraiser.PaymentWithPayer, store storage.Storage) P
 
 type PayResponse struct {
 	PaymentResponse
-	PaidAmount int64         `json:"paidAmount" example:"4500"`
-	Status     PaymentStatus `json:"status" enums:"unpaid,partial,paid"`
+	PaidAmount int64                         `json:"paidAmount" example:"4500"`
+	Status     fundraisermodel.PaymentStatus `json:"status" enums:"unpaid,partial,paid"`
 }
 
 func NewPayResponse(r *fundraiser.PayResult, store storage.Storage) PayResponse {
 	return PayResponse{
 		PaymentResponse: NewPaymentResponse(&r.PaymentWithPayer, store),
 		PaidAmount:      r.PaidAmount,
-		Status:          paymentStatus(r.PaidAmount, r.Fundraiser.AmountPerChild),
+		Status:          fundraisermodel.PaymentStatusFor(r.PaidAmount, r.Fundraiser.AmountPerChild),
 	}
 }
 
 type WithdrawResponse struct {
 	PaymentResponse
-	PaidAmount int64         `json:"paidAmount" example:"1000"`
-	Status     PaymentStatus `json:"status" enums:"unpaid,partial,paid"`
+	PaidAmount int64                         `json:"paidAmount" example:"1000"`
+	Status     fundraisermodel.PaymentStatus `json:"status" enums:"unpaid,partial,paid"`
 }
 
 func NewWithdrawResponse(withdrawal *fundraiser.WithdrawResult, store storage.Storage) WithdrawResponse {
 	return WithdrawResponse{
 		PaymentResponse: NewPaymentResponse(&withdrawal.PaymentWithPayer, store),
 		PaidAmount:      withdrawal.PaidAmount,
-		Status:          paymentStatus(withdrawal.PaidAmount, withdrawal.Fundraiser.AmountPerChild),
+		Status:          fundraisermodel.PaymentStatusFor(withdrawal.PaidAmount, withdrawal.Fundraiser.AmountPerChild),
 	}
 }
 

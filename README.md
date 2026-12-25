@@ -107,6 +107,46 @@ Notes for the frontend, where Figma differs from this API:
 - A payout is not linked to an invoice. Where Figma 5.2, 5.3 and 5.9 show an invoice number next to a payout, leave it out and show the `title`.
 - Figma 5.6 shows an external account as the target of a payout. The money goes to the treasurer's wallet, and only an external transfer from there leaves the app.
 
+### Reports
+
+Each report downloads as a PDF attachment. The server generates it in memory on request and keeps no copy. Errors return JSON without an attachment. A missing or invalid session gives `401`, a blocked account gives `403`, and an unknown or inaccessible resource gives `404`. A failure to read the data or generate the PDF gives `500`.
+
+Class and child reports cover the current school year from 1 September at midnight in `Europe/Warsaw` through today. They include open fundraisers and those closed at or after that midnight, regardless of their planned dates. Figures include the full visible history of each selected fundraiser. A note under the report details indicates when a visible operation predates September.
+
+**Class report**
+
+`GET /classes/{id}/report` downloads a file such as `class-report-3B-2026-12-08.pdf`. The treasurer and parents of approved children can download it.
+
+Total payments add up the collected amounts after withdrawals and refunds for children who left. Total payouts subtract returns. Subtracting total payouts and closing refunds from total payments gives the balance of the fundraiser accounts.
+
+The report follows Figma 6.1 with these differences.
+
+- Labels are in English. Names, goals and titles keep their original wording.
+- Recent operations shows up to ten rows. Closing refunds for each fundraiser share one row before the ten most recent rows are selected.
+- Payouts show the treasurer's title without an invoice number because payouts have no invoice link.
+- The closing refunds card appears only when money went back to payers at closing.
+
+**Fundraiser report**
+
+`GET /fundraisers/{id}/report` downloads a file such as `fundraiser-report-Theatre-trip-2026-12-08.pdf`. Anyone who can open the fundraiser can download its entire history, even after the school year ends.
+
+The reader’s own approved children come first. Both groups sort by last name, first name and child ID. Former children with a positive paid amount stay in the second group and carry the label “(left the class)”. The signed operations add up to the fundraiser account balance.
+
+**Child report**
+
+`GET /children/{id}/report` downloads a file such as `child-report-Jan-Nowak-2026-12-08.pdf`.
+
+- Each linked parent sees every eligible fundraiser in the child’s currently approved class, plus eligible former fundraisers with a positive paid amount for this child. This view takes priority when the parent is also a treasurer. With no approved membership, the report shows “No class” and keeps qualifying history. A pending request alone adds no fundraisers.
+- A treasurer who is not a linked parent sees only the class where the child is currently approved. Activity elsewhere cannot affect the totals, count or period note. Pending and former memberships alone grant no access.
+
+Only the child’s own operations appear. Their signed sum equals total payments less closing refunds. After rejoining a class, each fundraiser and operation appears once, including earlier refunds.
+
+**Paid, amount due and refunds**
+
+Both detailed reports show every visible operation newest first, breaking ties by descending transfer ID. Each closing refund has its own row. Paid includes payments from all payers less withdrawals and ordinary refunds. A full ordinary refund removes the former contribution from the child report. A closing refund preserves the paid amount and payment status. For example, 40 zł paid and 40 zł returned at closing gives 40 zł paid, 40 zł in closing refunds and a net change of zero.
+
+Amount due is the shortfall for each approved child in an open fundraiser, with a minimum of zero. The report shows “—” for a former child or a closed fundraiser and counts zero toward the total.
+
 ### Admin users
 
 The `/admin` endpoints need the `admin` role; any other user gets `403`.
