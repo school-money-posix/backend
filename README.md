@@ -107,6 +107,21 @@ Notes for the frontend, where Figma differs from this API:
 - A payout is not linked to an invoice. Where Figma 5.2, 5.3 and 5.9 show an invoice number next to a payout, leave it out and show the `title`.
 - Figma 5.6 shows an external account as the target of a payout. The money goes to the treasurer's wallet, and only an external transfer from there leaves the app.
 
+### Reports
+
+`GET /classes/{id}/report` downloads a PDF such as `class-report-3B-2026-12-08.pdf`. The treasurer and parents of approved children can download it. The server generates it in memory on request and keeps no copy. Errors return JSON. A missing or invalid session gives `401`, a blocked account gives `403`, and an unknown or inaccessible class gives `404`. A failure to read the data or generate the PDF gives `500`.
+
+The report covers the current school year from 1 September at midnight in `Europe/Warsaw` through today. It includes open fundraisers and those closed at or after that midnight, regardless of their planned dates. The figures use the full history of each included fundraiser so they agree with the account balances. A note under the class details indicates when this includes activity before September.
+
+Total payments add up the collected amounts after withdrawals and refunds for children who left. Total payouts subtract returns. Subtracting total payouts and closing refunds from total payments gives the balance of the fundraiser accounts.
+
+The report follows Figma 6.1 with these differences.
+
+- Labels are in English. Names, goals and titles keep their original wording.
+- Recent operations shows up to ten rows. Closing refunds for each fundraiser share one row before the ten most recent rows are selected.
+- Payouts show the treasurer's title without an invoice number because payouts have no invoice link.
+- The closing refunds card appears only when money went back to payers at closing.
+
 ### Admin users
 
 The `/admin` endpoints need the `admin` role; any other user gets `403`.

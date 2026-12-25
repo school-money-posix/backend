@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/model"
@@ -54,6 +55,14 @@ func (repo *fundraiserRepository) Create(ctx context.Context, f fundraisermodel.
 func (repo *fundraiserRepository) ListForUser(ctx context.Context, userID int64) ([]fundraisermodel.Fundraiser, error) {
 	return repo.withTotals().
 		Where(visibleTo, sql.Named("user", userID)).
+		Order("id DESC").
+		Find(ctx)
+}
+
+// ListForClassSince includes fundraisers still open at the start of the period.
+func (repo *fundraiserRepository) ListForClassSince(ctx context.Context, classID int64, since time.Time) ([]fundraisermodel.Fundraiser, error) {
+	return repo.withTotals().
+		Where("class_id = ? AND (closed_at IS NULL OR closed_at >= ?)", classID, since).
 		Order("id DESC").
 		Find(ctx)
 }
