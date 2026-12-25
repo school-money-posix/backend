@@ -9,6 +9,7 @@ import (
 	fundraisermodel "school-money-posix/backend/internal/model/fundraiser"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func (repo *fundraiserRepository) CreatePayout(ctx context.Context, params PayoutParams) (*fundraisermodel.Payout, error) {
@@ -76,9 +77,9 @@ func (repo *fundraiserRepository) CreateReturn(ctx context.Context, params Payou
 
 func (repo *fundraiserRepository) ListPayouts(ctx context.Context, id int64) ([]fundraisermodel.Payout, error) {
 	return gorm.G[fundraisermodel.Payout](repo.db).
-		Preload("Transfer", nil).
+		Joins(clause.Has("Transfer"), nil).
 		Where("fundraiser_id = ?", id).
-		Order("id DESC").
+		Order("fundraiser_payouts.id DESC").
 		Find(ctx)
 }
 

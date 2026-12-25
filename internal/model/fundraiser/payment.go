@@ -23,6 +23,30 @@ func (Payment) TableName() string {
 	return "fundraiser_payments"
 }
 
+type PaymentStatus string // @name fundraisers.PaymentStatus
+
+const (
+	PaymentStatusUnpaid  PaymentStatus = "unpaid"
+	PaymentStatusPartial PaymentStatus = "partial"
+	PaymentStatusPaid    PaymentStatus = "paid"
+)
+
+func PaymentStatusFor(paidAmount, amountPerChild int64) PaymentStatus {
+	switch {
+	case PaidInFull(paidAmount, amountPerChild):
+		return PaymentStatusPaid
+	case paidAmount > 0:
+		return PaymentStatusPartial
+	default:
+		return PaymentStatusUnpaid
+	}
+}
+
+// PaidInFull also covers children who paid before the amount was lowered.
+func PaidInFull(paidAmount, amountPerChild int64) bool {
+	return paidAmount >= amountPerChild
+}
+
 func (p *Payment) PayerWalletID() int64 {
 	if p.Amount > 0 {
 		return *p.Transfer.FromAccountID

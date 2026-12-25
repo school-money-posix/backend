@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"school-money-posix/backend/internal/cache"
 	"school-money-posix/backend/internal/cache/token"
@@ -15,6 +16,7 @@ import (
 	"school-money-posix/backend/internal/database/class"
 	"school-money-posix/backend/internal/database/conversation"
 	"school-money-posix/backend/internal/database/fundraiser"
+	"school-money-posix/backend/internal/database/report"
 	"school-money-posix/backend/internal/database/user"
 	"school-money-posix/backend/internal/database/wallet"
 	"school-money-posix/backend/internal/pubsub/memory"
@@ -24,6 +26,7 @@ import (
 	"school-money-posix/backend/internal/server/handlers/classes"
 	"school-money-posix/backend/internal/server/handlers/conversations"
 	"school-money-posix/backend/internal/server/handlers/fundraisers"
+	"school-money-posix/backend/internal/server/handlers/reports"
 	"school-money-posix/backend/internal/server/handlers/users"
 	walletHandlers "school-money-posix/backend/internal/server/handlers/wallet"
 	"school-money-posix/backend/internal/server/middleware"
@@ -79,6 +82,7 @@ func Run(cfg *config.Config) error {
 	)
 	fundraiserRepo := fundraiser.NewFundraiserRepository(db)
 	fundraisersHandler := fundraisers.NewHandler(fundraiserRepo, classRepo, store)
+	reportsHandler := reports.NewHandler(report.NewReportRepository(db), time.Now)
 	adminHandler := adminHandlers.NewHandler(adminRepo, store)
 
 	r := gin.Default()
@@ -101,6 +105,7 @@ func Run(cfg *config.Config) error {
 	walletHandler.RegisterRoutes(protected)
 	conversationsHandler.RegisterRoutes(protected)
 	fundraisersHandler.RegisterRoutes(protected)
+	reportsHandler.RegisterRoutes(protected)
 	adminHandler.RegisterRoutes(protected)
 
 	addr := cfg.Server.Addr()
