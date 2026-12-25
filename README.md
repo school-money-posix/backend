@@ -13,7 +13,7 @@ docker compose up --build
 
 ### File storage
 
-SeaweedFS starts with two buckets: `uploads` is private and its objects expire 15 minutes after they are written; `avatars` can be read by anyone, but only the backend can write to it. The backend's S3 credentials and the access rules are in `seaweedfs/s3.json`.
+SeaweedFS starts with three buckets: `uploads` is private and its objects expire 15 minutes after they are written; `avatars` can be read by anyone, but only the backend can write to it; `invoices` is private, and its files are downloaded through temporary links signed by the backend. The backend's S3 credentials and the access rules are in `seaweedfs/s3.json`.
 
 ### Admin account
 
@@ -102,8 +102,17 @@ While `paidOutAmount` is above zero nobody gets money back: withdrawing is `409`
 
 `GET /fundraisers/{id}/closing-refunds/preview` shows the treasurer what closing now would give back, before they confirm it: for every payer and child the `paidAmount` and the refunded `amount`. It moves no money, leaves out payers who get nothing and is `409` once the fundraiser is closed.
 
+The treasurer adds invoices and receipts for what was bought, and everyone in the class can see and download them. Adding one takes three requests:
+
+1. `POST /fundraisers/{id}/invoices/upload-url` takes the `contentType` (`application/pdf`, `image/jpeg` or `image/png`) and the `size` in bytes, up to 10 MiB, and returns an `uploadUrl` and an `uploadId`.
+2. `PUT` the file to `uploadUrl` within 5 minutes, with the same content type.
+3. `POST /fundraisers/{id}/invoices` takes the `uploadId`, a `description` of up to 140 characters, an `amount` in grosze and the `date` of the invoice (`YYYY-MM-DD`). It returns `409` if the file is not there: it was never uploaded, or it expired, which happens 15 minutes after the upload.
+
+`GET /fundraisers/{id}/invoices` lists the invoices, last added first. `GET /fundraisers/{id}/invoices/{invoiceId}/download-url` returns a `downloadUrl` that works for 5 minutes, so ask for it when the user opens the file. No invoices can be added to a closed fundraiser (`409`), but the ones it has can still be downloaded.
+
 Notes for the frontend, where Figma differs from this API:
 
+- An invoice has no number. Where Figma 5.2, 5.3 and 5.9 show one as the title of an invoice, show the `description`.
 - A payout is not linked to an invoice. Where Figma 5.2, 5.3 and 5.9 show an invoice number next to a payout, leave it out and show the `title`.
 - Figma 5.6 shows an external account as the target of a payout. The money goes to the treasurer's wallet, and only an external transfer from there leaves the app.
 

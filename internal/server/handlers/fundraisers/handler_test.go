@@ -69,6 +69,8 @@ type fakeFundraisers struct {
 	closeErr    error
 	previewErr  error
 	previews    []fundraiser.ClosingRefundPreview
+	invoiceErr  error
+	invoices    []fundraisermodel.Invoice
 	fundraisers map[int64]*fundraisermodel.Fundraiser
 	nextID      int64
 }
@@ -209,6 +211,31 @@ func (f *fakeFundraisers) PreviewClosingRefunds(_ context.Context, id int64) ([]
 	return f.previews, f.previewErr
 }
 
+func (f *fakeFundraisers) CreateInvoice(_ context.Context, invoice fundraisermodel.Invoice) (*fundraisermodel.Invoice, error) {
+	if f.invoiceErr != nil {
+		return nil, f.invoiceErr
+	}
+	invoice.ID = int64(len(f.invoices)) + 1
+	f.invoices = append(f.invoices, invoice)
+	return &invoice, nil
+}
+
+func (f *fakeFundraisers) ListInvoices(_ context.Context, fundraiserID int64) ([]fundraisermodel.Invoice, error) {
+	return f.invoices, f.invoiceErr
+}
+
+func (f *fakeFundraisers) GetInvoice(_ context.Context, fundraiserID, invoiceID int64) (*fundraisermodel.Invoice, error) {
+	if f.invoiceErr != nil {
+		return nil, f.invoiceErr
+	}
+	for _, invoice := range f.invoices {
+		if invoice.ID == invoiceID && invoice.FundraiserID == fundraiserID {
+			return &invoice, nil
+		}
+	}
+	return nil, gorm.ErrRecordNotFound
+}
+
 type fakeClasses struct{}
 
 func (fakeClasses) GetForUser(_ context.Context, id, userID int64) (*model.Class, error) {
@@ -227,6 +254,10 @@ type fakeStore struct {
 func (f *fakeStore) PresignPut(_ context.Context, bucket, key, _ string, _ int64, _ time.Duration) (string, error) {
 	f.presigned = bucket + "/" + key
 	return testStorageURL + "upload/" + f.presigned, nil
+}
+
+func (f *fakeStore) PresignGet(_ context.Context, bucket, key string, _ time.Duration) (string, error) {
+	return testStorageURL + "download/" + bucket + "/" + key, nil
 }
 
 func (f *fakeStore) Copy(_ context.Context, srcBucket, srcKey, dstBucket, dstKey string) error {

@@ -38,6 +38,9 @@ type FundraiserRepository interface {
 	ListPayouts(ctx context.Context, id int64) ([]fundraisermodel.Payout, error)
 	PreviewClosingRefunds(ctx context.Context, id int64) ([]ClosingRefundPreview, error)
 	Close(ctx context.Context, id int64) (*fundraisermodel.Fundraiser, error)
+	CreateInvoice(ctx context.Context, invoice fundraisermodel.Invoice) (*fundraisermodel.Invoice, error)
+	ListInvoices(ctx context.Context, fundraiserID int64) ([]fundraisermodel.Invoice, error)
+	GetInvoice(ctx context.Context, fundraiserID, invoiceID int64) (*fundraisermodel.Invoice, error)
 }
 
 type Child struct {

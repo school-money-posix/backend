@@ -36,6 +36,9 @@ type fundraiserStore interface {
 	ListPayouts(ctx context.Context, id int64) ([]fundraisermodel.Payout, error)
 	PreviewClosingRefunds(ctx context.Context, id int64) ([]fundraiser.ClosingRefundPreview, error)
 	Close(ctx context.Context, id int64) (*fundraisermodel.Fundraiser, error)
+	CreateInvoice(ctx context.Context, invoice fundraisermodel.Invoice) (*fundraisermodel.Invoice, error)
+	ListInvoices(ctx context.Context, fundraiserID int64) ([]fundraisermodel.Invoice, error)
+	GetInvoice(ctx context.Context, fundraiserID, invoiceID int64) (*fundraisermodel.Invoice, error)
 }
 
 type classStore interface {
@@ -73,6 +76,10 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g.POST("/:id/returns", h.CreateReturn)
 	g.GET("/:id/closing-refunds/preview", h.PreviewClosingRefunds)
 	g.POST("/:id/close", h.Close)
+	g.GET("/:id/invoices", h.ListInvoices)
+	g.POST("/:id/invoices", h.CreateInvoice)
+	g.POST("/:id/invoices/upload-url", h.RequestInvoiceUpload)
+	g.GET("/:id/invoices/:invoiceId/download-url", h.GetInvoiceDownload)
 }
 
 // @Tags fundraisers
