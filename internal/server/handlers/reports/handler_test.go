@@ -227,6 +227,25 @@ func TestClassReportReplacesEmojiWithSpacesBeforeWrapping(t *testing.T) {
 	}
 }
 
+func TestClassReportKeepsTextSymbolsDistinctFromEmoji(t *testing.T) {
+	data := class3B(t)
+	data.Fundraisers[0].Goal = "Łódź ↔ Kraków"
+	data.Fundraisers[1].Goal = "Autobus⁉ Bilet‼"
+	data.Operations[0].Description = "Payout: Bilet↔\uFE0EŁódź · Teatr™"
+	data.Operations[1].Description = "Return: A↔\uFE0FB⁉\uFE0FC‼\uFE0FD"
+	data.Operations[2].Description = "Payment for A☝🏽B❤\u200D🔥C1\u20E3D · Teatr"
+	pages := readPDF(t, download(t, data), "class-report-3B-2026-12-08.pdf")
+	text := strings.Join(pages, "\n")
+	for _, want := range []string{
+		"Łódź ↔ Kraków", "Autobus⁉ Bilet‼", "Payout: Bilet↔Łódź · Teatr™",
+		"Return: A B C D", "Payment for A B C D · Teatr",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in PDF", want)
+		}
+	}
+}
+
 func TestLongClassReportKeepsAllRowsWithHeadingsAndTheTotal(t *testing.T) {
 	data := class3B(t)
 	data.HasEarlierActivity = true

@@ -5,9 +5,10 @@ import (
 	_ "embed"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/rockorager/go-uucode"
 	"github.com/signintech/gopdf"
-	"github.com/zmwangx/emojiregexp"
 )
 
 type Document struct {
@@ -187,18 +188,42 @@ func (r *renderer) facts(facts []Fact, note string) {
 	r.y += 22
 }
 
-func (r *renderer) wrap(s, font string, size, w float64) []string {
-	// Replace whole sequences before measuring, even when Inter has the base glyph.
-	s = emojiregexp.EmojiRegexp.ReplaceAllStringFunc(s, func(match string) string {
-		switch match {
-		case "©", "®", "™": // Keep plain text marks in names and titles.
-			return match
+// A symbol such as ↔ is text by default. Replace only emoji, keeping each
+// sequence together so a keycap or a joined emoji becomes a single space.
+func replaceEmoji(s string) string {
+	var text strings.Builder
+	text.Grow(len(s))
+	it := uucode.NewGraphemeIterator(s)
+	for g, ok := it.Next(); ok; g, ok = it.Next() {
+		cluster := s[g.Start:g.End]
+		base, n := utf8.DecodeRuneInString(cluster)
+		switch {
+		case cluster[n:] == "\uFE0E": // Explicit text presentation.
+			text.WriteString(cluster[:n])
+		case uucode.IsEmojiPresentation(base) || isEmojiSequence(base, cluster[n:]):
+			text.WriteByte(' ')
 		default:
-			return " "
+			text.WriteString(cluster)
 		}
-	})
+	}
+	return text.String()
+}
+
+func isEmojiSequence(base rune, suffix string) bool {
+	if suffix == "" {
+		return false
+	}
+	next, _ := utf8.DecodeRuneInString(suffix)
+	if next == '\uFE0F' || next == '\u20E3' { // Emoji presentation or keycap.
+		return uucode.IsEmojiVariationBase(base)
+	}
+	// A text-default pictograph can also start a joined or skin-tone sequence.
+	return uucode.IsExtendedPictographic(base) && (next == '\u200D' || uucode.IsEmojiPresentation(next))
+}
+
+func (r *renderer) wrap(s, font string, size, w float64) []string {
 	// Layout controls line breaks, including for pasted multi-line names and goals.
-	s = strings.Join(strings.Fields(s), " ")
+	s = strings.Join(strings.Fields(replaceEmoji(s)), " ")
 	if s == "" {
 		return nil
 	}
