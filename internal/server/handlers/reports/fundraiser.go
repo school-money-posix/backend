@@ -46,7 +46,7 @@ func childrenTable(r *report.FundraiserReport) reportpdf.Table {
 			name += " (left the class)"
 		}
 		table.Rows = append(table.Rows, []reportpdf.Cell{
-			{Text: name}, {Text: money(c.Paid)}, {Text: amountDue(c.Contribution)}, paymentStatus(c.Paid, r.AmountPerChild),
+			{Text: name}, {Text: money(c.PaidAmount)}, {Text: amountDue(c.Contribution)}, paymentStatus(c.PaidAmount, r.AmountPerChild),
 		})
 	}
 	return table

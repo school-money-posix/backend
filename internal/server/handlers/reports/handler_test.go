@@ -165,9 +165,9 @@ func class3B(t *testing.T) *report.ClassReport {
 		PeriodStart: day(9, 1), GeneratedAt: generated.In(zone),
 		TotalPayments: 289500, TotalPayouts: 252000, Balance: 37500,
 		Fundraisers: []report.ClassFundraiser{
-			{Goal: "Teatr „Pinokio” – grudzień", StartDate: day(12, 1), EndDate: day(12, 15), AmountPerChild: 4000, Paid: 18, ChildrenCount: 24, CollectedAmount: 72000},
-			{Goal: "Prezent świąteczny dla pani Ewy", StartDate: day(11, 25), EndDate: day(12, 10), AmountPerChild: 1500, Paid: 9, ChildrenCount: 24, CollectedAmount: 13500},
-			{Goal: "Wycieczka do ZOO", StartDate: day(9, 1), EndDate: day(9, 30), AmountPerChild: 8500, Paid: 24, ChildrenCount: 24, CollectedAmount: 204000, Closed: true},
+			{Goal: "Teatr „Pinokio” – grudzień", StartDate: day(12, 1), EndDate: day(12, 15), AmountPerChild: 4000, PaidInFullCount: 18, ChildrenCount: 24, CollectedAmount: 72000},
+			{Goal: "Prezent świąteczny dla pani Ewy", StartDate: day(11, 25), EndDate: day(12, 10), AmountPerChild: 1500, PaidInFullCount: 9, ChildrenCount: 24, CollectedAmount: 13500},
+			{Goal: "Wycieczka do ZOO", StartDate: day(9, 1), EndDate: day(9, 30), AmountPerChild: 8500, PaidInFullCount: 24, ChildrenCount: 24, CollectedAmount: 204000, Closed: true},
 		},
 		Operations: []report.Operation{
 			{At: day(12, 5), Description: "Payout: Teatr Lalek Arlekin · Teatr „Pinokio” – grudzień", Amount: -48000},
@@ -274,7 +274,7 @@ func TestLongClassReportKeepsAllRowsWithHeadingsAndTheTotal(t *testing.T) {
 		data.Fundraisers = append(data.Fundraisers, report.ClassFundraiser{
 			Goal:      fmt.Sprintf("Zbiórka %02d · %s", i, strings.Repeat("Ź", 70)),
 			StartDate: time.Date(2025, 12, 30, 0, 0, 0, 0, time.UTC), EndDate: data.PeriodStart,
-			AmountPerChild: 1000000, CollectedAmount: 10000000, Paid: 10, ChildrenCount: 10, Closed: i == 1,
+			AmountPerChild: 1000000, CollectedAmount: 10000000, PaidInFullCount: 10, ChildrenCount: 10, Closed: i == 1,
 		})
 	}
 	data.Operations = []report.Operation{

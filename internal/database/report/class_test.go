@@ -134,7 +134,7 @@ func TestSchoolYearSelectsFundraisersButKeepsTheirWholeHistory(t *testing.T) {
 			t.Fatalf("fundraisers = %+v, want Trip then At midnight", got.Fundraisers)
 		}
 		f := got.Fundraisers[0]
-		if got.ChildrenCount != 0 || f.Paid != 1 || f.ChildrenCount != 1 || f.CollectedAmount != 10000 || f.Closed {
+		if got.ChildrenCount != 0 || f.PaidInFullCount != 1 || f.ChildrenCount != 1 || f.CollectedAmount != 10000 || f.Closed {
 			t.Fatalf("child who left should still count as paid in Trip: %+v", got)
 		}
 		if got.TotalPayments != 10000 || got.TotalPayouts != 3000 || got.Balance != 7000 || got.ClosingRefunds != 0 {

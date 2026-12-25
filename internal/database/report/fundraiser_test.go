@@ -86,10 +86,10 @@ func TestFundraiserReportOrdersApprovedSiblingsFirstAndKeepsFormerContributions(
 			t.Fatalf("user %d got %v", userID, err)
 		}
 	}
-	a := report.FundraiserChild{Name: "Adam Nowak", HasLeft: true, Contribution: report.Contribution{Paid: 1000}}
+	a := report.FundraiserChild{Name: "Adam Nowak", HasLeft: true, Contribution: report.Contribution{PaidAmount: 1000}}
 	e := report.FundraiserChild{Name: "Ewa Nowak", Contribution: report.Contribution{Payable: true, AmountDue: 8000}}
-	j1 := report.FundraiserChild{Name: "Jan Nowak", Contribution: report.Contribution{Payable: true, Paid: 3000, AmountDue: 5000}}
-	j2 := report.FundraiserChild{Name: "Jan Nowak", Contribution: report.Contribution{Payable: true, Paid: 10000}}
+	j1 := report.FundraiserChild{Name: "Jan Nowak", Contribution: report.Contribution{Payable: true, PaidAmount: 3000, AmountDue: 5000}}
+	j2 := report.FundraiserChild{Name: "Jan Nowak", Contribution: report.Contribution{Payable: true, PaidAmount: 10000}}
 	check := func(userID int64, want ...report.FundraiserChild) {
 		t.Helper()
 		got := read(userID)
@@ -147,7 +147,7 @@ func TestFundraiserReportReconcilesEveryLifetimeOperation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.ClosedAt == nil || !got.ClosedAt.Equal(at) || got.TotalPayments != 10000 || got.TotalPayouts != 3000 || got.ClosingRefunds != 7000 || got.Balance != 0 || operationSum(got.Operations) != 0 ||
-		len(got.Children) != 1 || !got.Children[0].HasLeft || got.Children[0].Paid != 10000 || got.Children[0].Payable || got.AmountDue != 0 {
+		len(got.Children) != 1 || !got.Children[0].HasLeft || got.Children[0].PaidAmount != 10000 || got.Children[0].Payable || got.AmountDue != 0 {
 		t.Fatalf("unexpected settlement: %+v", got)
 	}
 	ops := got.Operations

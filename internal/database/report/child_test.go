@@ -101,7 +101,7 @@ func TestChildReportFollowsTheChildButLimitsEachTreasurerToTheirClass(t *testing
 	closeAt(t, db, full.ID, september)
 	closeAt(t, db, partial.ID, september)
 	got := read(piotr.ID)
-	if len(got.Fundraisers) != 2 || got.Fundraisers[0].Paid != 6000 || got.Fundraisers[1].Paid != 4000 || !got.Fundraisers[1].Closed ||
+	if len(got.Fundraisers) != 2 || got.Fundraisers[0].PaidAmount != 6000 || got.Fundraisers[1].PaidAmount != 4000 || !got.Fundraisers[1].Closed ||
 		got.ClosingRefunds != 7000 || got.AmountDue != 0 || len(got.Operations) != 6 || got.Operations[0].Amount != -2000 || got.Operations[1].Amount != -1000 ||
 		got.Operations[2].Amount != -4000 || got.Operations[2].Description != "Closing refund for Jan Nowak · Old trip · Piotr Nowak" {
 		t.Fatalf("want separate partial and full refunds after departure: %+v", got)
@@ -142,7 +142,7 @@ func TestChildReportFollowsTheChildButLimitsEachTreasurerToTheirClass(t *testing
 	}
 	pay(t, now, ordinary.ID, id, piotr.ID, 500)
 	got = read(piotr.ID)
-	if len(got.Fundraisers) != 4 || got.Fundraisers[3].Paid != 500 || got.Fundraisers[3].AmountDue != 9500 || got.AmountDue != 19500 ||
+	if len(got.Fundraisers) != 4 || got.Fundraisers[3].PaidAmount != 500 || got.Fundraisers[3].AmountDue != 9500 || got.AmountDue != 19500 ||
 		got.TotalPayments != 10500 || len(got.Operations) != 11 || !reflect.DeepEqual(got, read(treasurerA.ID)) {
 		t.Fatalf("rejoining should restore A once: %+v", got)
 	}
@@ -174,7 +174,7 @@ func TestChildReportExcludesSiblingPaymentsAndEarlierActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.HasEarlierActivity || got.TotalPayments != 1000 || got.AmountDue != 9000 ||
-		len(got.Fundraisers) != 1 || got.Fundraisers[0].Paid != 1000 || len(got.Operations) != 1 ||
+		len(got.Fundraisers) != 1 || got.Fundraisers[0].PaidAmount != 1000 || len(got.Operations) != 1 ||
 		got.Operations[0].Description != "Payment for Jan Nowak · Trip · Piotr Nowak" || got.Operations[0].Amount != 1000 {
 		t.Fatalf("expected only Jan's September payment: %+v", got)
 	}

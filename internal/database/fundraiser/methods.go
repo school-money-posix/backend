@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"time"
 
 	"school-money-posix/backend/internal/database/ledger"
@@ -59,10 +60,15 @@ func (repo *fundraiserRepository) ListForUser(ctx context.Context, userID int64)
 		Find(ctx)
 }
 
-// ListForClassSince includes fundraisers still open at the start of the period.
+// OpenAtOrAfter includes open fundraisers and those closed on or after the cutoff.
+func OpenAtOrAfter(since time.Time) clause.Expr {
+	return gorm.Expr("(closed_at IS NULL OR closed_at >= ?)", since)
+}
+
 func (repo *fundraiserRepository) ListForClassSince(ctx context.Context, classID int64, since time.Time) ([]fundraisermodel.Fundraiser, error) {
 	return repo.withTotals().
-		Where("class_id = ? AND (closed_at IS NULL OR closed_at >= ?)", classID, since).
+		Where("class_id = ?", classID).
+		Where(OpenAtOrAfter(since)).
 		Order("id DESC").
 		Find(ctx)
 }
@@ -247,20 +253,35 @@ func (repo *fundraiserRepository) Pay(ctx context.Context, params PayParams) (*P
 	return &payment, nil
 }
 
+// Bound IN lists independently of the number of transfers in a report.
+const idBatchSize = 1000
+
 func (repo *fundraiserRepository) ListPayments(ctx context.Context, id int64) ([]PaymentWithPayer, error) {
 	return repo.listPayments(ctx, "fundraiser_id = ?", id)
 }
 
 func (repo *fundraiserRepository) ListPaymentsForChild(ctx context.Context, childID int64, fundraiserIDs []int64) ([]PaymentWithPayer, error) {
-	return repo.listPayments(ctx, "child_id = ? AND fundraiser_id IN ?", childID, fundraiserIDs)
+	var payments []PaymentWithPayer
+	for ids := range slices.Chunk(fundraiserIDs, idBatchSize) {
+		batch, err := repo.listPayments(ctx, "child_id = ? AND fundraiser_id IN ?", childID, ids)
+		if err != nil {
+			return nil, err
+		}
+		// Avoid copying the entire history when all fundraisers fit in one query.
+		if len(ids) == len(fundraiserIDs) {
+			return batch, nil
+		}
+		payments = append(payments, batch...)
+	}
+	return payments, nil
 }
 
 func (repo *fundraiserRepository) listPayments(ctx context.Context, filter string, args ...any) ([]PaymentWithPayer, error) {
 	payments, err := gorm.G[fundraisermodel.Payment](repo.db).
-		Preload("Child", nil).
-		Preload("Transfer", nil).
+		Joins(clause.Has("Child"), nil).
+		Joins(clause.Has("Transfer"), nil).
 		Where(filter, args...).
-		Order("id DESC").
+		Order("fundraiser_payments.id DESC").
 		Find(ctx)
 	if err != nil {
 		return nil, err
@@ -283,15 +304,19 @@ func (repo *fundraiserRepository) listPayments(ctx context.Context, filter strin
 }
 
 func (repo *fundraiserRepository) usersByWallet(ctx context.Context, walletIDs []int64) (map[int64]model.User, error) {
-	users, err := gorm.G[model.User](repo.db).
-		Where("wallet_account_id IN ?", walletIDs).
-		Find(ctx)
-	if err != nil {
-		return nil, err
-	}
-	byWallet := make(map[int64]model.User, len(users))
-	for _, user := range users {
-		byWallet[*user.WalletAccountID] = user
+	slices.Sort(walletIDs)
+	walletIDs = slices.Compact(walletIDs)
+	byWallet := make(map[int64]model.User, len(walletIDs))
+	for ids := range slices.Chunk(walletIDs, idBatchSize) {
+		users, err := gorm.G[model.User](repo.db).
+			Where("wallet_account_id IN ?", ids).
+			Find(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, user := range users {
+			byWallet[*user.WalletAccountID] = user
+		}
 	}
 	return byWallet, nil
 }

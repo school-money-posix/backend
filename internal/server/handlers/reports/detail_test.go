@@ -59,8 +59,8 @@ func TestFundraiserReportPDF(t *testing.T) {
 		t.Fatal("empty report shows closing refunds")
 	}
 	data.Children = []report.FundraiserChild{
-		{Name: "Jan Nowak", Contribution: report.Contribution{Paid: 4000, Payable: true}},
-		{Name: "Łucja Żak", Contribution: report.Contribution{Paid: 2000, Payable: true, AmountDue: 2000}},
+		{Name: "Jan Nowak", Contribution: report.Contribution{PaidAmount: 4000, Payable: true}},
+		{Name: "Łucja Żak", Contribution: report.Contribution{PaidAmount: 2000, Payable: true, AmountDue: 2000}},
 		{Name: "Ewa Nowak", Contribution: report.Contribution{Payable: true, AmountDue: 4000}},
 	}
 	data.TotalPayments, data.Balance, data.AmountDue = 6000, 6000, 6000
@@ -69,7 +69,7 @@ func TestFundraiserReportPDF(t *testing.T) {
 	closed := time.Date(2026, 12, 7, 23, 30, 0, 0, time.UTC)
 	data.ClosedAt = &closed
 	data.AmountPerChild = 6000
-	data.Children = []report.FundraiserChild{{Name: "Jan Nowak", HasLeft: true, Contribution: report.Contribution{Paid: 6000}}}
+	data.Children = []report.FundraiserChild{{Name: "Jan Nowak", HasLeft: true, Contribution: report.Contribution{PaidAmount: 6000}}}
 	data.Balance, data.AmountDue, data.ClosingRefunds = 0, 0, 6000
 	data.Operations = settlementOperations("")
 	text := download()
@@ -106,7 +106,7 @@ func TestLongChildNameIsCompleteInBothReports(t *testing.T) {
 		StartDate: base.Fundraisers[0].StartDate, EndDate: base.Fundraisers[0].EndDate, AmountPerChild: 4000,
 		TotalPayments: 1000, Balance: 1000, AmountDue: 3000,
 		Children: []report.FundraiserChild{{
-			Name: name, Contribution: report.Contribution{Paid: 1000, AmountDue: 3000, Payable: true},
+			Name: name, Contribution: report.Contribution{PaidAmount: 1000, AmountDue: 3000, Payable: true},
 		}},
 	}
 	text = detailText(t, fakeStore{fundraiser: fund}, "fundraisers", "fundraiser-report-Trip-2026-12-08.pdf")
@@ -125,7 +125,7 @@ func TestChildReportPDFWithoutApprovalKeepsQualifyingHistory(t *testing.T) {
 	data.HasEarlierActivity = true
 	data.Fundraisers = []report.ChildFundraiser{{
 		Goal: "Trip", StartDate: base.PeriodStart.AddDate(0, -1, 0), EndDate: base.PeriodStart, AmountPerChild: 6000, Closed: true,
-		Contribution: report.Contribution{Paid: 6000},
+		Contribution: report.Contribution{PaidAmount: 6000},
 	}}
 	data.Operations = settlementOperations("Trip · ")
 	data.Operations[len(data.Operations)-1].At = data.Fundraisers[0].StartDate
@@ -144,7 +144,7 @@ func TestChildReportPDFWithCurrentClassOnly(t *testing.T) {
 		TotalPayments: 2500, AmountDue: 3500,
 		Fundraisers: []report.ChildFundraiser{{
 			Goal: "Zoo", StartDate: base.Fundraisers[0].StartDate, EndDate: base.Fundraisers[0].EndDate, AmountPerChild: 6000,
-			Contribution: report.Contribution{Paid: 2500, AmountDue: 3500, Payable: true},
+			Contribution: report.Contribution{PaidAmount: 2500, AmountDue: 3500, Payable: true},
 		}},
 		Operations: []report.Operation{{At: generated, Description: "Payment for Łucja Żak · Zoo · Anna Kowalska", Amount: 2500}},
 	}

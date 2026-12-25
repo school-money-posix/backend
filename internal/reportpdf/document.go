@@ -2,7 +2,7 @@
 package reportpdf
 
 import (
-	_ "embed"
+	"embed"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -54,14 +54,22 @@ const (
 	NegativeBadge
 )
 
-//go:embed assets/Inter-Regular.ttf
-var regular []byte
+//go:embed assets/Inter-Regular.ttf assets/Inter-SemiBold.ttf assets/LICENSE.txt assets/coins.png
+var assets embed.FS
 
-//go:embed assets/Inter-SemiBold.ttf
-var semibold []byte
+var (
+	regular  = mustReadAsset("Inter-Regular.ttf")
+	semibold = mustReadAsset("Inter-SemiBold.ttf")
+	coins    = mustReadAsset("coins.png")
+)
 
-//go:embed assets/coins.png
-var coins []byte
+func mustReadAsset(name string) []byte {
+	data, err := assets.ReadFile("assets/" + name)
+	if err != nil {
+		panic(err)
+	}
+	return data
+}
 
 // Dimensions are in points on an A4 portrait page.
 const (

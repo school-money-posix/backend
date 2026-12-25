@@ -11,7 +11,23 @@ import (
 )
 
 const date = "02.01.2006"
-const earlierActivityNote = "Totals include activity before 1 September for the fundraisers shown."
+
+type formattedPeriod struct {
+	schoolYear string
+	fact       reportpdf.Fact
+	note       string
+}
+
+func formatPeriod(start, end time.Time, hasEarlierActivity bool) formattedPeriod {
+	period := formattedPeriod{
+		schoolYear: fmt.Sprintf("school year %d/%d", start.Year(), start.Year()+1),
+		fact:       reportpdf.Fact{Label: "Report period", Value: start.Format(date) + " – " + end.Format(date)},
+	}
+	if hasEarlierActivity {
+		period.note = "Totals include activity before 1 September for the fundraisers shown."
+	}
+	return period
+}
 
 // Keep the total last so the PDF highlights it even when there are closing refunds.
 func addReportTotal(doc *reportpdf.Document, closingRefunds int64, label string, amount int64) {

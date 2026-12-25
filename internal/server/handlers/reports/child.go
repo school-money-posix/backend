@@ -1,7 +1,6 @@
 package reports
 
 import (
-	"fmt"
 	"strconv"
 
 	"school-money-posix/backend/internal/database/report"
@@ -14,21 +13,19 @@ func childDocument(r *report.ChildReport) reportpdf.Document {
 		class = "Class " + r.Class + " · " + r.School
 		treasurer = r.Treasurer
 	}
-	year := r.PeriodStart.Year()
+	period := formatPeriod(r.PeriodStart, r.GeneratedAt, r.HasEarlierActivity)
 	doc := reportpdf.Document{
 		Kind: "Child report", Title: r.Name,
-		Subtitle:    fmt.Sprintf("%s · school year %d/%d", class, year, year+1),
+		Subtitle:    class + " · " + period.schoolYear,
 		GeneratedAt: r.GeneratedAt.Format(date + ", 15:04"),
+		Note:        period.note,
 		Facts: []reportpdf.Fact{
-			{Label: "Report period", Value: r.PeriodStart.Format(date) + " – " + r.GeneratedAt.Format(date)},
+			period.fact,
 			{Label: "Treasurer", Value: treasurer},
 			{Label: "Fundraisers", Value: strconv.Itoa(len(r.Fundraisers))},
 		},
 		Cards:  []reportpdf.Fact{{Label: "Total payments", Value: money(r.TotalPayments)}},
 		Tables: []reportpdf.Table{childFundraisersTable(r), operationsTable("Operations", r.Operations, r.GeneratedAt.Location())},
-	}
-	if r.HasEarlierActivity {
-		doc.Note = earlierActivityNote
 	}
 	addReportTotal(&doc, r.ClosingRefunds, "Amount due", r.AmountDue)
 	return doc
@@ -54,7 +51,7 @@ func childFundraisersTable(r *report.ChildReport) reportpdf.Table {
 		}
 		table.Rows = append(table.Rows, []reportpdf.Cell{
 			{Text: goal}, {Text: dateRange(f.StartDate, f.EndDate)}, {Text: money(f.AmountPerChild)},
-			{Text: money(f.Paid)}, {Text: amountDue(f.Contribution)}, paymentStatus(f.Paid, f.AmountPerChild),
+			{Text: money(f.PaidAmount)}, {Text: amountDue(f.Contribution)}, paymentStatus(f.PaidAmount, f.AmountPerChild),
 		})
 	}
 	return table

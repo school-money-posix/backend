@@ -55,12 +55,12 @@ func (r *Repository) snapshot(ctx context.Context, now time.Time, read func(*gor
 
 // A zero due on a payable row means fully paid. A non-payable row has no obligation.
 type Contribution struct {
-	Paid, AmountDue int64
-	Payable         bool
+	PaidAmount, AmountDue int64
+	Payable               bool
 }
 
 func contribution(paid, price int64, payable bool) Contribution {
-	c := Contribution{Paid: paid, Payable: payable}
+	c := Contribution{PaidAmount: paid, Payable: payable}
 	if payable {
 		c.AmountDue = max(0, price-paid)
 	}

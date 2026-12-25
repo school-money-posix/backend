@@ -9,14 +9,15 @@ import (
 )
 
 func classDocument(r *report.ClassReport) reportpdf.Document {
-	year := r.PeriodStart.Year()
+	period := formatPeriod(r.PeriodStart, r.GeneratedAt, r.HasEarlierActivity)
 	doc := reportpdf.Document{
 		Kind:        "Class report",
 		Title:       "Report of class " + r.Name,
-		Subtitle:    fmt.Sprintf("%s · school year %d/%d", r.School, year, year+1),
+		Subtitle:    r.School + " · " + period.schoolYear,
 		GeneratedAt: r.GeneratedAt.Format(date + ", 15:04"),
+		Note:        period.note,
 		Facts: []reportpdf.Fact{
-			{Label: "Report period", Value: r.PeriodStart.Format(date) + " – " + r.GeneratedAt.Format(date)},
+			period.fact,
 			{Label: "Treasurer", Value: r.Treasurer},
 			{Label: "Children in class", Value: strconv.FormatInt(r.ChildrenCount, 10)},
 		},
@@ -25,9 +26,6 @@ func classDocument(r *report.ClassReport) reportpdf.Document {
 			{Label: "Total payouts", Value: money(r.TotalPayouts)},
 		},
 		Tables: []reportpdf.Table{fundraisersTable(r), operationsTable("Recent operations", r.Operations, r.GeneratedAt.Location())},
-	}
-	if r.HasEarlierActivity {
-		doc.Note = earlierActivityNote
 	}
 	addReportTotal(&doc, r.ClosingRefunds, "Fundraiser accounts balance", r.Balance)
 	return doc
@@ -54,7 +52,7 @@ func fundraisersTable(r *report.ClassReport) reportpdf.Table {
 		}
 		table.Rows = append(table.Rows, []reportpdf.Cell{
 			{Text: f.Goal}, {Text: dateRange(f.StartDate, f.EndDate)}, {Text: money(f.AmountPerChild)},
-			{Text: fmt.Sprintf("%d/%d", f.Paid, f.ChildrenCount)}, {Text: money(f.CollectedAmount)}, status,
+			{Text: fmt.Sprintf("%d/%d", f.PaidInFullCount, f.ChildrenCount)}, {Text: money(f.CollectedAmount)}, status,
 		})
 	}
 	return table

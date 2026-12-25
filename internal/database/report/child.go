@@ -59,7 +59,7 @@ func (r *Repository) Child(ctx context.Context, id, userID int64, now time.Time)
 			result.Treasurer = m.Class.Treasurer.FirstName + " " + m.Class.Treasurer.LastName
 		}
 		// Hidden activity must not affect the count, totals or period note.
-		query := gorm.G[fundraisermodel.Fundraiser](tx).Where("closed_at IS NULL OR closed_at >= ?", result.PeriodStart)
+		query := gorm.G[fundraisermodel.Fundraiser](tx).Where(fundraiser.OpenAtOrAfter(result.PeriodStart))
 		if parent {
 			query = query.Where(`class_id = ? OR id IN (
 				SELECT fundraiser_id FROM fundraiser_payments
@@ -112,7 +112,7 @@ func (r *ChildReport) loadFundraisers(ctx context.Context, repo fundraiser.Fundr
 			Contribution: contribution(paid[f.ID], f.AmountPerChild, payable),
 		}
 		r.Fundraisers = append(r.Fundraisers, row)
-		r.TotalPayments += row.Paid
+		r.TotalPayments += row.PaidAmount
 		r.AmountDue += row.AmountDue
 	}
 	return nil

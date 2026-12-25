@@ -27,7 +27,7 @@ type ClassFundraiser struct {
 	Goal                            string
 	StartDate, EndDate              time.Time
 	AmountPerChild, CollectedAmount int64
-	Paid, ChildrenCount             int64
+	PaidInFullCount, ChildrenCount  int64
 	Closed                          bool
 }
 
@@ -61,16 +61,16 @@ func (r *ClassReport) loadFundraisers(ctx context.Context, repo fundraiser.Fundr
 		if err != nil {
 			return err
 		}
-		var paid int64
+		var paidInFullCount int64
 		for _, child := range children {
 			if fundraisermodel.PaidInFull(child.PaidAmount, f.AmountPerChild) {
-				paid++
+				paidInFullCount++
 			}
 		}
 		r.Fundraisers = append(r.Fundraisers, ClassFundraiser{
 			Goal: f.Goal, StartDate: f.StartDate, EndDate: f.EndDate,
 			AmountPerChild: f.AmountPerChild, CollectedAmount: f.CollectedAmount,
-			Paid: paid, ChildrenCount: f.ChildrenCount, Closed: f.ClosedAt != nil,
+			PaidInFullCount: paidInFullCount, ChildrenCount: f.ChildrenCount, Closed: f.ClosedAt != nil,
 		})
 		r.TotalPayments += f.CollectedAmount
 		r.TotalPayouts += f.PaidOutAmount
