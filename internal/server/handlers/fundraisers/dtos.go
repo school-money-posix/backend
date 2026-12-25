@@ -228,3 +228,56 @@ func NewClosingRefundPreviewResponse(preview *fundraiser.ClosingRefundPreview, s
 		Amount:     preview.Amount,
 	}
 }
+
+type InvoiceUploadRequest struct {
+	ContentType string `json:"contentType" binding:"required,oneof=application/pdf image/jpeg image/png"`
+	Size        int64  `json:"size" binding:"required,min=1,max=10485760"`
+}
+
+type InvoiceUploadResponse struct {
+	UploadID  string `json:"uploadId" example:"0b8f1c5e-6a52-4c1f-9d3e-2f7a8b9c0d1e"`
+	UploadURL string `json:"uploadUrl"`
+}
+
+type CreateInvoiceRequest struct {
+	UploadID    string `json:"uploadId" binding:"required,uuid" example:"0b8f1c5e-6a52-4c1f-9d3e-2f7a8b9c0d1e"`
+	Description string `json:"description" binding:"required,max=140" example:"Theatre tickets"`
+	Amount      int64  `json:"amount" binding:"required,gt=0" example:"48000"`
+	Date        string `json:"date" binding:"required" example:"2027-01-15"`
+}
+
+func (request CreateInvoiceRequest) toInvoice() (fundraisermodel.Invoice, error) {
+	invoice := fundraisermodel.Invoice{
+		Description: strings.TrimSpace(request.Description),
+		Amount:      request.Amount,
+	}
+	if invoice.Description == "" {
+		return invoice, errors.New("description must not be blank")
+	}
+	date, err := time.Parse(time.DateOnly, request.Date)
+	if err != nil {
+		return invoice, errors.New("date must be a date in YYYY-MM-DD format")
+	}
+	invoice.Date = date
+	return invoice, nil
+}
+
+type InvoiceResponse struct {
+	ID          int64  `json:"id"`
+	Description string `json:"description" example:"Theatre tickets"`
+	Amount      int64  `json:"amount" example:"48000"`
+	Date        string `json:"date" example:"2027-01-15"`
+}
+
+func NewInvoiceResponse(invoice *fundraisermodel.Invoice) InvoiceResponse {
+	return InvoiceResponse{
+		ID:          invoice.ID,
+		Description: invoice.Description,
+		Amount:      invoice.Amount,
+		Date:        invoice.Date.Format(time.DateOnly),
+	}
+}
+
+type InvoiceDownloadResponse struct {
+	DownloadURL string `json:"downloadUrl"`
+}
