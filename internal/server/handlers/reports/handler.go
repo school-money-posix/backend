@@ -114,6 +114,15 @@ func (h *Handler) Child(ctx *gin.Context) {
 	h.send(ctx, "child", data.Name, data.GeneratedAt, childDocument(data))
 }
 
+// @Tags reports
+// @Summary Download the report of all classes for the current school year
+// @Produce application/pdf,application/json
+// @Success 200 {file} file "System report PDF"
+// @Header 200 {string} Content-Disposition "attachment with the generation date"
+// @Failure 401 {object} handlers.ErrorResponse "missing or invalid session"
+// @Failure 403 {object} handlers.ErrorResponse "user is not an admin, or the account is blocked"
+// @Failure 500 {object} handlers.ErrorResponse "report data or PDF generation failed"
+// @Router /admin/report [get]
 func (h *Handler) System(ctx *gin.Context) {
 	data, err := h.reports.System(ctx.Request.Context(), h.now())
 	if err != nil {
