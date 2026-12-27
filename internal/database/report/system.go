@@ -35,7 +35,7 @@ func (r *Repository) System(ctx context.Context, now time.Time) (*SystemReport, 
 			return err
 		}
 		classes, err := gorm.G[model.Class](tx).
-			Select("classes.*, (SELECT count(*) FROM class_memberships WHERE class_id = classes.id AND joined_at IS NOT NULL) AS children_count, "+class.Blocked+" AS is_blocked").
+			Select(class.WithChildrenCount).
 			Preload("Treasurer", nil).
 			Order("school, name, id").
 			Find(ctx)

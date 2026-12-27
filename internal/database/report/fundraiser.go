@@ -15,6 +15,7 @@ type FundraiserReport struct {
 	Goal, Class, School, Treasurer                       string
 	GeneratedAt, StartDate, EndDate                      time.Time
 	ClosedAt                                             *time.Time
+	IsBlocked                                            bool
 	AmountPerChild, AmountDue                            int64
 	TotalPayments, TotalPayouts, ClosingRefunds, Balance int64
 	Children                                             []FundraiserChild
@@ -41,7 +42,7 @@ func (r *Repository) Fundraiser(ctx context.Context, id, userID int64, now time.
 		}
 		result = FundraiserReport{
 			Goal: f.Goal, Class: c.Name, School: c.School, Treasurer: c.Treasurer.FirstName + " " + c.Treasurer.LastName,
-			GeneratedAt: now, StartDate: f.StartDate, EndDate: f.EndDate, ClosedAt: f.ClosedAt,
+			GeneratedAt: now, StartDate: f.StartDate, EndDate: f.EndDate, ClosedAt: f.ClosedAt, IsBlocked: f.IsBlocked,
 			AmountPerChild: f.AmountPerChild, TotalPayments: f.CollectedAmount,
 			TotalPayouts: f.PaidOutAmount, Balance: f.Account.Balance,
 		}

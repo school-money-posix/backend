@@ -115,5 +115,5 @@ type FundraiserList struct {
 
 type FundraiserListItem struct {
 	Fundraiser fundraisermodel.Fundraiser
-	Block *fundraisermodel.Block
+	Block      *fundraisermodel.Block
 }

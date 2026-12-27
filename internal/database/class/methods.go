@@ -13,7 +13,13 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const maxAccessCodeAttempts = 5
+const (
+	WithChildrenCount = `classes.*,
+		(SELECT count(*) FROM class_memberships WHERE class_id = classes.id AND joined_at IS NOT NULL) AS children_count,
+		` + Blocked + ` AS is_blocked`
+
+	maxAccessCodeAttempts = 5
+)
 
 var errAccessCodeCollisions = fmt.Errorf("no unique access code after %d attempts", maxAccessCodeAttempts)
 
@@ -60,7 +66,7 @@ func (r *classRepository) GetForUser(ctx context.Context, id, userID int64) (*mo
 
 func (r *classRepository) withChildrenOf(userID int64) gorm.ChainInterface[model.Class] {
 	return gorm.G[model.Class](r.db).
-		Select("classes.*, (SELECT count(*) FROM class_memberships WHERE class_id = classes.id AND joined_at IS NOT NULL) AS children_count, "+Blocked+" AS is_blocked").
+		Select(WithChildrenCount).
 		Preload("Treasurer", nil).
 		Preload("Memberships", func(db gorm.PreloadBuilder) error {
 			db.Where("child_id IN (?)", r.childrenOf(userID)).Order("child_id")

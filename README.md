@@ -128,6 +128,8 @@ Each report downloads as a PDF attachment. The server generates it in memory on 
 
 Class, child and system reports cover the current school year from 1 September at midnight in `Europe/Warsaw` through today. They include open fundraisers and those closed at or after that midnight, regardless of their planned dates. Figures include the full visible history of each selected fundraiser. In class and child reports, a note under the report details indicates when a visible operation predates September. The system report always has a note that its totals cover the whole history.
 
+The class and fundraiser reports show the status of each fundraiser: active, closed or blocked, without the reason for the block.
+
 **Class report**
 
 `GET /classes/{id}/report` downloads a file such as `class-report-3B-2026-12-08.pdf`. The treasurer and parents of approved children can download it.

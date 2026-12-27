@@ -13,8 +13,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const classWithCounts = `classes.*,
-	(SELECT count(*) FROM class_memberships WHERE class_id = classes.id AND joined_at IS NOT NULL) AS children_count,
+const classWithCounts = class.WithChildrenCount + `,
 	(SELECT count(*) FROM fundraisers WHERE class_id = classes.id AND closed_at IS NULL AND NOT ` + fundraiser.Blocked + `) AS active_fundraisers_count`
 
 func (r *adminRepository) ListClasses(ctx context.Context, params ListClassesParams) (*ClassList, error) {

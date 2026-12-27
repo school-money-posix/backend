@@ -389,6 +389,7 @@ func lockOpenFundraiser(ctx context.Context, tx *gorm.DB, id int64) (fundraiserm
 	if fundraiser.ClosedAt != nil {
 		return fundraisermodel.Fundraiser{}, ErrClosed
 	}
+	// Checked after locking: the locking query would miss a block saved while it waited for the lock.
 	blocked, err := gorm.G[fundraisermodel.Fundraiser](tx).Where("id = ?", id).Where(Blocked).Count(ctx, "*")
 	if err != nil {
 		return fundraisermodel.Fundraiser{}, err
