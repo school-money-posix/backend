@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"school-money-posix/backend/internal/database/class"
 	"school-money-posix/backend/internal/model"
 	"school-money-posix/backend/internal/server/handlers"
 	"school-money-posix/backend/internal/server/middleware"
@@ -116,7 +117,7 @@ func (h *Handler) Get(ctx *gin.Context) {
 }
 
 func (h *Handler) RegenerateAccessCode(ctx *gin.Context) {
-	c, userID, ok := h.classOfTreasurer(ctx)
+	c, userID, ok := h.unblockedClassOfTreasurer(ctx)
 	if !ok {
 		return
 	}
@@ -163,6 +164,10 @@ func (h *Handler) Join(ctx *gin.Context) {
 		handlers.Error(ctx, http.StatusNotFound, "no class has this access code")
 		return
 	}
+	if errors.Is(err, class.ErrBlocked) {
+		handlers.Error(ctx, http.StatusConflict, err.Error())
+		return
+	}
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
 		handlers.Error(ctx, http.StatusConflict, "child already belongs to a class or waits for approval")
 		return
@@ -207,7 +212,7 @@ func (h *Handler) RejectJoinRequest(ctx *gin.Context) {
 }
 
 func (h *Handler) decideJoinRequest(ctx *gin.Context, action string, decide func(ctx context.Context, classID, childID int64) error) {
-	c, _, ok := h.classOfTreasurer(ctx)
+	c, _, ok := h.unblockedClassOfTreasurer(ctx)
 	if !ok {
 		return
 	}
@@ -283,6 +288,10 @@ func (h *Handler) RemoveChild(ctx *gin.Context) {
 		childNotFound(ctx)
 		return
 	}
+	if errors.Is(err, class.ErrBlocked) {
+		handlers.Error(ctx, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		handlers.InternalError(ctx, "remove child from class", err)
 		return
@@ -298,6 +307,18 @@ func (h *Handler) classOfTreasurer(ctx *gin.Context) (*model.Class, int64, bool)
 	}
 	if c.TreasurerID != userID {
 		handlers.Error(ctx, http.StatusForbidden, "only the treasurer can do this")
+		return nil, 0, false
+	}
+	return c, userID, true
+}
+
+func (h *Handler) unblockedClassOfTreasurer(ctx *gin.Context) (*model.Class, int64, bool) {
+	c, userID, ok := h.classOfTreasurer(ctx)
+	if !ok {
+		return nil, 0, false
+	}
+	if c.IsBlocked {
+		handlers.Error(ctx, http.StatusConflict, class.ErrBlocked.Error())
 		return nil, 0, false
 	}
 	return c, userID, true

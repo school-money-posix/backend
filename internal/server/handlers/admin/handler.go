@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	adminrepo "school-money-posix/backend/internal/database/admin"
+	"school-money-posix/backend/internal/database/fundraiser"
 	"school-money-posix/backend/internal/model"
 	"school-money-posix/backend/internal/server/handlers"
 	"school-money-posix/backend/internal/server/middleware"
@@ -23,6 +24,12 @@ type adminStore interface {
 	GetUser(ctx context.Context, id int64) (*adminrepo.UserDetails, error)
 	BlockUser(ctx context.Context, userID, adminID int64, reason string) (*model.UserBlock, error)
 	UnblockUser(ctx context.Context, userID, adminID int64, reason string) (*model.UserBlock, error)
+	ListClasses(ctx context.Context, params adminrepo.ListClassesParams) (*adminrepo.ClassList, error)
+	BlockClass(ctx context.Context, classID, adminID int64, reason string) error
+	UnblockClass(ctx context.Context, classID, adminID int64, reason string) error
+	ListFundraisers(ctx context.Context, params adminrepo.ListFundraisersParams) (*adminrepo.FundraiserList, error)
+	BlockFundraiser(ctx context.Context, fundraiserID, adminID int64, reason string) error
+	UnblockFundraiser(ctx context.Context, fundraiserID, adminID int64, reason string) error
 }
 
 type Handler struct {
@@ -40,6 +47,12 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	g.GET("/users/:id", h.GetUser)
 	g.POST("/users/:id/block", h.BlockUser)
 	g.POST("/users/:id/unblock", h.UnblockUser)
+	g.GET("/classes", h.ListClasses)
+	g.POST("/classes/:id/block", h.BlockClass)
+	g.POST("/classes/:id/unblock", h.UnblockClass)
+	g.GET("/fundraisers", h.ListFundraisers)
+	g.POST("/fundraisers/:id/block", h.BlockFundraiser)
+	g.POST("/fundraisers/:id/unblock", h.UnblockFundraiser)
 }
 
 // @Tags admin
@@ -77,7 +90,7 @@ func (h *Handler) ListUsers(ctx *gin.Context) {
 // @Failure 400,401,403,404,500 {object} handlers.ErrorResponse
 // @Router /admin/users/{id} [get]
 func (h *Handler) GetUser(ctx *gin.Context) {
-	userID, ok := userIDParam(ctx)
+	userID, ok := idParam(ctx, "user")
 	if !ok {
 		return
 	}
@@ -100,10 +113,13 @@ func (h *Handler) GetUser(ctx *gin.Context) {
 // @Param body body ReasonRequest true "reason of the block, max 1000 characters"
 // @Success 204
 // @Failure 400,401,403,404,500 {object} handlers.ErrorResponse
-// @Failure 409 {object} handlers.ErrorResponse "user is already blocked"
+// @Failure 409 {object} handlers.ErrorResponse "already blocked"
 // @Router /admin/users/{id}/block [post]
 func (h *Handler) BlockUser(ctx *gin.Context) {
-	h.changeBlock(ctx, "block user", h.admin.BlockUser)
+	h.changeBlock(ctx, "user", func(ctx context.Context, userID, adminID int64, reason string) error {
+		_, err := h.admin.BlockUser(ctx, userID, adminID, reason)
+		return err
+	})
 }
 
 // @Tags admin
@@ -111,19 +127,22 @@ func (h *Handler) BlockUser(ctx *gin.Context) {
 // @Param body body ReasonRequest true "reason of lifting the block, max 1000 characters"
 // @Success 204
 // @Failure 400,401,403,404,500 {object} handlers.ErrorResponse
-// @Failure 409 {object} handlers.ErrorResponse "user is not blocked"
+// @Failure 409 {object} handlers.ErrorResponse "not blocked"
 // @Router /admin/users/{id}/unblock [post]
 func (h *Handler) UnblockUser(ctx *gin.Context) {
-	h.changeBlock(ctx, "unblock user", h.admin.UnblockUser)
+	h.changeBlock(ctx, "user", func(ctx context.Context, userID, adminID int64, reason string) error {
+		_, err := h.admin.UnblockUser(ctx, userID, adminID, reason)
+		return err
+	})
 }
 
-func (h *Handler) changeBlock(ctx *gin.Context, msg string, change func(ctx context.Context, userID, adminID int64, reason string) (*model.UserBlock, error)) {
+func (h *Handler) changeBlock(ctx *gin.Context, resource string, change func(ctx context.Context, id, adminID int64, reason string) error) {
 	adminID, ok := middleware.UserID(ctx)
 	if !ok {
 		handlers.Error(ctx, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	userID, ok := userIDParam(ctx)
+	id, ok := idParam(ctx, resource)
 	if !ok {
 		return
 	}
@@ -138,26 +157,26 @@ func (h *Handler) changeBlock(ctx *gin.Context, msg string, change func(ctx cont
 		return
 	}
 
-	_, err = change(ctx.Request.Context(), userID, adminID, reason)
+	err = change(ctx.Request.Context(), id, adminID, reason)
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
-		handlers.Error(ctx, http.StatusNotFound, "user not found")
+		handlers.Error(ctx, http.StatusNotFound, resource+" not found")
 	case errors.Is(err, adminrepo.ErrUserIsAdmin):
 		handlers.Error(ctx, http.StatusForbidden, err.Error())
-	case errors.Is(err, adminrepo.ErrAlreadyBlocked), errors.Is(err, adminrepo.ErrNotBlocked):
+	case errors.Is(err, adminrepo.ErrAlreadyBlocked), errors.Is(err, adminrepo.ErrNotBlocked), errors.Is(err, fundraiser.ErrClosed):
 		handlers.Error(ctx, http.StatusConflict, err.Error())
 	case err != nil:
-		handlers.InternalError(ctx, msg, err)
+		handlers.InternalError(ctx, "change block of "+resource, err)
 	default:
 		ctx.Status(http.StatusNoContent)
 	}
 }
 
-func userIDParam(ctx *gin.Context) (int64, bool) {
-	userID, err := strconv.ParseInt(ctx.Param("id"), 10, 64)
-	if err != nil || userID < 1 {
-		handlers.Error(ctx, http.StatusBadRequest, "invalid user id")
+func idParam(ctx *gin.Context, name string) (int64, bool) {
+	id, err := strconv.ParseInt(ctx.Param("id"), 10, 64)
+	if err != nil || id < 1 {
+		handlers.Error(ctx, http.StatusBadRequest, "invalid "+name+" id")
 		return 0, false
 	}
-	return userID, true
+	return id, true
 }

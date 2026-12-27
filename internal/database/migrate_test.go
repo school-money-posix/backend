@@ -4,10 +4,12 @@ import (
 	"cmp"
 	"errors"
 	"testing"
+	"time"
 
 	"school-money-posix/backend/internal/database"
 	"school-money-posix/backend/internal/database/dbtest"
 	"school-money-posix/backend/internal/model"
+	"school-money-posix/backend/internal/model/fundraiser"
 	"school-money-posix/backend/internal/util"
 
 	"gorm.io/gorm"
@@ -103,6 +105,60 @@ func TestTransferConstraints(t *testing.T) {
 	}
 }
 
+func TestClassHasOneActiveBlock(t *testing.T) {
+	db := dbtest.DB(t)
+	userID := createUser(t, db)
+	classID := createClass(t, db, userID)
+	block := func() error {
+		return gorm.G[model.ClassBlock](db).Create(t.Context(), &model.ClassBlock{
+			ClassID:     classID,
+			BlockedByID: userID,
+			Reason:      "Missing invoices",
+			BlockedAt:   time.Now(),
+		})
+	}
+
+	if err := block(); err != nil {
+		t.Fatalf("block class: %v", err)
+	}
+	if err := block(); !errors.Is(err, gorm.ErrDuplicatedKey) {
+		t.Fatalf("second active block: got error %v, want %v", err, gorm.ErrDuplicatedKey)
+	}
+	if _, err := gorm.G[model.ClassBlock](db).Where("class_id = ?", classID).Update(t.Context(), "unblocked_at", time.Now()); err != nil {
+		t.Fatalf("lift block: %v", err)
+	}
+	if err := block(); err != nil {
+		t.Fatalf("block after a lifted one: %v", err)
+	}
+}
+
+func TestFundraiserHasOneActiveBlock(t *testing.T) {
+	db := dbtest.DB(t)
+	userID := createUser(t, db)
+	fundraiserID := createFundraiser(t, db, createClass(t, db, userID))
+	block := func() error {
+		return gorm.G[fundraiser.Block](db).Create(t.Context(), &fundraiser.Block{
+			FundraiserID: fundraiserID,
+			BlockedByID:  userID,
+			Reason:       "Missing invoices",
+			BlockedAt:    time.Now(),
+		})
+	}
+
+	if err := block(); err != nil {
+		t.Fatalf("block fundraiser: %v", err)
+	}
+	if err := block(); !errors.Is(err, gorm.ErrDuplicatedKey) {
+		t.Fatalf("second active block: got error %v, want %v", err, gorm.ErrDuplicatedKey)
+	}
+	if _, err := gorm.G[fundraiser.Block](db).Where("fundraiser_id = ?", fundraiserID).Update(t.Context(), "unblocked_at", time.Now()); err != nil {
+		t.Fatalf("lift block: %v", err)
+	}
+	if err := block(); err != nil {
+		t.Fatalf("block after a lifted one: %v", err)
+	}
+}
+
 func TestMigrateKeepsSavedExternalAccounts(t *testing.T) {
 	db := dbtest.DB(t)
 	iban := "PL61109010140000071219812874"
@@ -152,4 +208,35 @@ func createAccount(t *testing.T, db *gorm.DB, a model.Account) (int64, error) {
 	}
 	err := gorm.G[model.Account](db).Create(t.Context(), &a)
 	return a.ID, err
+}
+
+func createUser(t *testing.T, db *gorm.DB) int64 {
+	t.Helper()
+	u := model.User{Email: "ann@example.com"}
+	if err := gorm.G[model.User](db).Create(t.Context(), &u); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	return u.ID
+}
+
+func createClass(t *testing.T, db *gorm.DB, treasurerID int64) int64 {
+	t.Helper()
+	c := model.Class{Name: "3B", School: "SP 12", TreasurerID: treasurerID}
+	if err := gorm.G[model.Class](db).Create(t.Context(), &c); err != nil {
+		t.Fatalf("create class: %v", err)
+	}
+	return c.ID
+}
+
+func createFundraiser(t *testing.T, db *gorm.DB, classID int64) int64 {
+	t.Helper()
+	accountID, err := createAccount(t, db, model.Account{})
+	if err != nil {
+		t.Fatalf("create account: %v", err)
+	}
+	f := fundraiser.Fundraiser{ClassID: classID, Goal: "Theatre trip", AmountPerChild: 4500, AccountID: accountID}
+	if err := gorm.G[fundraiser.Fundraiser](db).Create(t.Context(), &f); err != nil {
+		t.Fatalf("create fundraiser: %v", err)
+	}
+	return f.ID
 }

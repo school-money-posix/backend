@@ -6,6 +6,14 @@ import (
 	"school-money-posix/backend/internal/model"
 )
 
+type Status string
+
+const (
+	StatusOpen    Status = "open"
+	StatusClosed  Status = "closed"
+	StatusBlocked Status = "blocked"
+)
+
 type Fundraiser struct {
 	ID              int64       `gorm:"primaryKey"`
 	ClassID         int64       `gorm:"not null;index"`
@@ -23,8 +31,20 @@ type Fundraiser struct {
 	ChildrenCount   int64 `gorm:"->;-:migration"`
 	CollectedAmount int64 `gorm:"->;-:migration"`
 	PaidOutAmount   int64 `gorm:"->;-:migration"`
+	IsBlocked       bool  `gorm:"->;-:migration"`
 }
 
 func (f *Fundraiser) TargetAmount() int64 {
 	return f.AmountPerChild * f.ChildrenCount
+}
+
+func (f *Fundraiser) Status() Status {
+	switch {
+	case f.ClosedAt != nil:
+		return StatusClosed
+	case f.IsBlocked:
+		return StatusBlocked
+	default:
+		return StatusOpen
+	}
 }

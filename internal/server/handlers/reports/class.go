@@ -49,6 +49,8 @@ func fundraisersTable(r *report.ClassReport) reportpdf.Table {
 		status := reportpdf.Cell{Text: "Active", Style: reportpdf.PositiveBadge}
 		if f.Closed {
 			status = reportpdf.Cell{Text: "Closed", Style: reportpdf.Badge}
+		} else if f.IsBlocked {
+			status = reportpdf.Cell{Text: "Blocked", Style: reportpdf.NegativeBadge}
 		}
 		table.Rows = append(table.Rows, []reportpdf.Cell{
 			{Text: f.Goal}, {Text: dateRange(f.StartDate, f.EndDate)}, {Text: money(f.AmountPerChild)},

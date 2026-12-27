@@ -28,7 +28,7 @@ type ClassFundraiser struct {
 	StartDate, EndDate              time.Time
 	AmountPerChild, CollectedAmount int64
 	PaidInFullCount, ChildrenCount  int64
-	Closed                          bool
+	Closed, IsBlocked               bool
 }
 
 func (r *Repository) Class(ctx context.Context, id, userID int64, now time.Time) (*ClassReport, error) {
@@ -70,7 +70,8 @@ func (r *ClassReport) loadFundraisers(ctx context.Context, repo fundraiser.Fundr
 		r.Fundraisers = append(r.Fundraisers, ClassFundraiser{
 			Goal: f.Goal, StartDate: f.StartDate, EndDate: f.EndDate,
 			AmountPerChild: f.AmountPerChild, CollectedAmount: f.CollectedAmount,
-			PaidInFullCount: paidInFullCount, ChildrenCount: f.ChildrenCount, Closed: f.ClosedAt != nil,
+			PaidInFullCount: paidInFullCount, ChildrenCount: f.ChildrenCount,
+			Closed: f.ClosedAt != nil, IsBlocked: f.IsBlocked,
 		})
 		r.TotalPayments += f.CollectedAmount
 		r.TotalPayouts += f.PaidOutAmount

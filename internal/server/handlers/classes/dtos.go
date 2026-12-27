@@ -53,6 +53,7 @@ type ClassResponse struct {
 	Name                  string            `json:"name" example:"3B"`
 	School                string            `json:"school" example:"Szkoła Podstawowa nr 12 w Łodzi"`
 	RequiresApproval      bool              `json:"requiresApproval"`
+	IsBlocked             bool              `json:"isBlocked"`
 	IsTreasurer           bool              `json:"isTreasurer"`
 	Treasurer             PersonResponse    `json:"treasurer"`
 	ChildrenCount         int64             `json:"childrenCount"`
@@ -67,6 +68,7 @@ func NewClassResponse(c *model.Class, userID int64, store storage.Storage) Class
 		Name:             c.Name,
 		School:           c.School,
 		RequiresApproval: c.RequiresApproval,
+		IsBlocked:        c.IsBlocked,
 		IsTreasurer:      c.TreasurerID == userID,
 		Treasurer:        newUserResponse(&c.Treasurer, store),
 		ChildrenCount:    c.ChildrenCount,

@@ -244,7 +244,7 @@ func TestCreateClass(t *testing.T) {
 	got := decode[map[string]any](t, serve(t, classes, http.MethodPost, classesPath, body, anna.ID), http.StatusCreated)
 
 	want := map[string]any{
-		"id": 1.0, "name": "3B", "school": "Szkoła Podstawowa nr 12 w Łodzi", "requiresApproval": true, "isTreasurer": true,
+		"id": 1.0, "name": "3B", "school": "Szkoła Podstawowa nr 12 w Łodzi", "requiresApproval": true, "isBlocked": false, "isTreasurer": true,
 		"treasurer":  map[string]any{"id": 1.0, "firstName": "Anna", "lastName": "Kowalska", "avatarUrl": testStorageURL + "avatars/" + annaAvatar},
 		"accessCode": "K7P-3QX", "accessCodeGeneratedAt": "2026-09-03T10:15:00Z",
 		"childrenCount": 0.0, "myChildren": []any{},
@@ -382,7 +382,7 @@ func TestGetClass(t *testing.T) {
 	got := decode[map[string]any](t, serve(t, classes, http.MethodGet, classesPath+"/1", "", anna.ID), http.StatusOK)
 
 	want := map[string]any{
-		"id": 1.0, "name": "3B", "school": "SP 12", "requiresApproval": true, "isTreasurer": true,
+		"id": 1.0, "name": "3B", "school": "SP 12", "requiresApproval": true, "isBlocked": false, "isTreasurer": true,
 		"treasurer":  map[string]any{"id": 1.0, "firstName": "Anna", "lastName": "Kowalska", "avatarUrl": testStorageURL + "avatars/" + annaAvatar},
 		"accessCode": "K7P-3QX", "accessCodeGeneratedAt": "2026-09-03T10:15:00Z",
 		"childrenCount": 0.0, "myChildren": []any{},
@@ -422,7 +422,7 @@ func TestRegenerateAccessCode(t *testing.T) {
 	got := decode[map[string]any](t, serve(t, classes, http.MethodPost, classesPath+"/1/access-code", "", anna.ID), http.StatusOK)
 
 	want := map[string]any{
-		"id": 1.0, "name": "3B", "school": "SP 12", "requiresApproval": true, "isTreasurer": true,
+		"id": 1.0, "name": "3B", "school": "SP 12", "requiresApproval": true, "isBlocked": false, "isTreasurer": true,
 		"treasurer":  map[string]any{"id": 1.0, "firstName": "Anna", "lastName": "Kowalska", "avatarUrl": testStorageURL + "avatars/" + annaAvatar},
 		"accessCode": "N3W-4CD", "accessCodeGeneratedAt": "2026-12-16T08:00:00Z",
 		"childrenCount": 0.0, "myChildren": []any{},

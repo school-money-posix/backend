@@ -9,6 +9,8 @@ func fundraiserDocument(r *report.FundraiserReport) reportpdf.Document {
 	status := "Active"
 	if r.ClosedAt != nil {
 		status = "Closed on " + r.ClosedAt.In(r.GeneratedAt.Location()).Format(date)
+	} else if r.IsBlocked {
+		status = "Blocked"
 	}
 	doc := reportpdf.Document{
 		Kind: "Fundraiser report", Title: r.Goal, Subtitle: "Class " + r.Class + " · " + r.School,

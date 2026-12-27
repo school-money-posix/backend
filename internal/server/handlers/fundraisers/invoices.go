@@ -85,7 +85,7 @@ func (h *Handler) GetInvoiceDownload(ctx *gin.Context) {
 // @Param body body InvoiceUploadRequest true "invoice content type and size in bytes (max 10 MiB)"
 // @Success 200 {object} InvoiceUploadResponse "PUT the file to uploadUrl, then add the invoice with uploadId"
 // @Failure 400,401,403,404,500 {object} handlers.ErrorResponse
-// @Failure 409 {object} handlers.ErrorResponse "fundraiser is closed"
+// @Failure 409 {object} handlers.ErrorResponse "fundraiser is closed or blocked"
 // @Router /fundraisers/{id}/invoices/upload-url [post]
 func (h *Handler) RequestInvoiceUpload(ctx *gin.Context) {
 	openFundraiser, ok := h.openFundraiserOfTreasurer(ctx)
@@ -121,7 +121,7 @@ func (h *Handler) RequestInvoiceUpload(ctx *gin.Context) {
 // @Param body body CreateInvoiceRequest true "uploaded file, what was bought (max 140 characters), amount in grosze and the date of the invoice as YYYY-MM-DD"
 // @Success 201 {object} InvoiceResponse
 // @Failure 400,401,403,404,500 {object} handlers.ErrorResponse
-// @Failure 409 {object} handlers.ErrorResponse "file is not uploaded, or the fundraiser is closed"
+// @Failure 409 {object} handlers.ErrorResponse "file is not uploaded, or the fundraiser is closed or blocked"
 // @Router /fundraisers/{id}/invoices [post]
 func (h *Handler) CreateInvoice(ctx *gin.Context) {
 	openFundraiser, ok := h.openFundraiserOfTreasurer(ctx)
@@ -168,7 +168,7 @@ func createInvoiceFailed(ctx *gin.Context, err error) {
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		fundraiserNotFound(ctx)
-	case errors.Is(err, fundraiser.ErrClosed):
+	case errors.Is(err, fundraiser.ErrClosed), errors.Is(err, fundraiser.ErrBlocked):
 		handlers.Error(ctx, http.StatusConflict, err.Error())
 	default:
 		handlers.InternalError(ctx, "create invoice of fundraiser", err)

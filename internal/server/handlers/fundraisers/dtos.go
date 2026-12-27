@@ -71,6 +71,7 @@ type FundraiserResponse struct {
 	IBAN            string        `json:"iban" example:"PL27999000001234567890123456"`
 	Balance         int64         `json:"balance" example:"5000"`
 	ClosedAt        *time.Time    `json:"closedAt"`
+	IsBlocked       bool          `json:"isBlocked"`
 	IsTreasurer     bool          `json:"isTreasurer"`
 }
 
@@ -91,6 +92,7 @@ func NewFundraiserResponse(f *fundraisermodel.Fundraiser, userID int64, store st
 		IBAN:            f.Account.IBAN,
 		Balance:         f.Account.Balance,
 		ClosedAt:        f.ClosedAt,
+		IsBlocked:       f.IsBlocked,
 		IsTreasurer:     f.Class.TreasurerID == userID,
 	}
 }
