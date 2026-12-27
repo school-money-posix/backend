@@ -178,7 +178,7 @@ func (h *Handler) Get(ctx *gin.Context) {
 // @Param body body FundraiserRequest true "dates are YYYY-MM-DD and amountPerChild is in grosze"
 // @Success 200 {object} FundraiserResponse
 // @Failure 400,401,403,404,500 {object} handlers.ErrorResponse
-// @Failure 409 {object} handlers.ErrorResponse "fundraiser is closed"
+// @Failure 409 {object} handlers.ErrorResponse "fundraiser is closed or blocked"
 // @Router /fundraisers/{id} [put]
 func (h *Handler) Update(ctx *gin.Context) {
 	f, userID, ok := h.fundraiserOfTreasurer(ctx)
@@ -202,7 +202,7 @@ func (h *Handler) Update(ctx *gin.Context) {
 		fundraiserNotFound(ctx)
 		return
 	}
-	if errors.Is(err, fundraiser.ErrClosed) {
+	if errors.Is(err, fundraiser.ErrClosed) || errors.Is(err, fundraiser.ErrBlocked) {
 		handlers.Error(ctx, http.StatusConflict, err.Error())
 		return
 	}
@@ -262,7 +262,7 @@ func (h *Handler) DeleteLogo(ctx *gin.Context) {
 // @Param body body PayRequest true "child of the class and amount in grosze, at most what the child still has to pay"
 // @Success 201 {object} PayResponse
 // @Failure 400,401,404,500 {object} handlers.ErrorResponse
-// @Failure 409 {object} handlers.ErrorResponse "amount is more than the child still has to pay, or the fundraiser is closed"
+// @Failure 409 {object} handlers.ErrorResponse "amount is more than the child still has to pay, or the fundraiser is closed or blocked"
 // @Failure 422 {object} handlers.ErrorResponse "insufficient funds"
 // @Router /fundraisers/{id}/payments [post]
 func (h *Handler) Pay(ctx *gin.Context) {
@@ -291,7 +291,8 @@ func (h *Handler) Pay(ctx *gin.Context) {
 		fundraiserNotFound(ctx)
 		return
 	}
-	if errors.Is(err, fundraiser.ErrAlreadyPaid) || errors.Is(err, fundraiser.ErrOverpayment) || errors.Is(err, fundraiser.ErrClosed) {
+	if errors.Is(err, fundraiser.ErrAlreadyPaid) || errors.Is(err, fundraiser.ErrOverpayment) ||
+		errors.Is(err, fundraiser.ErrClosed) || errors.Is(err, fundraiser.ErrBlocked) {
 		handlers.Error(ctx, http.StatusConflict, err.Error())
 		return
 	}
@@ -336,7 +337,7 @@ func (h *Handler) ListPayments(ctx *gin.Context) {
 // @Param childId path int true "child the current user paid for"
 // @Success 201 {object} WithdrawResponse "everything the current user still has paid for the child, given back to their wallet; what other parents paid stays"
 // @Failure 401,404,500 {object} handlers.ErrorResponse
-// @Failure 409 {object} handlers.ErrorResponse "nothing to withdraw for the child, money is paid out of the fundraiser, or it is closed"
+// @Failure 409 {object} handlers.ErrorResponse "nothing to withdraw for the child, money is paid out of the fundraiser, or it is closed or blocked"
 // @Router /fundraisers/{id}/children/{childId}/withdraw [post]
 func (h *Handler) Withdraw(ctx *gin.Context) {
 	fundraiserOfUser, userID, ok := h.fundraiserOfCurrentUser(ctx)
@@ -358,7 +359,8 @@ func (h *Handler) Withdraw(ctx *gin.Context) {
 		fundraiserNotFound(ctx)
 		return
 	}
-	if errors.Is(err, fundraiser.ErrNothingToWithdraw) || errors.Is(err, fundraiser.ErrMoneyPaidOut) || errors.Is(err, fundraiser.ErrClosed) {
+	if errors.Is(err, fundraiser.ErrNothingToWithdraw) || errors.Is(err, fundraiser.ErrMoneyPaidOut) ||
+		errors.Is(err, fundraiser.ErrClosed) || errors.Is(err, fundraiser.ErrBlocked) {
 		handlers.Error(ctx, http.StatusConflict, err.Error())
 		return
 	}

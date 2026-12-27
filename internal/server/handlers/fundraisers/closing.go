@@ -16,7 +16,7 @@ import (
 // @Param id path int true "fundraiser id"
 // @Success 200 {object} FundraiserResponse "closed for good; what was left in the account went back to the payers in proportion to what they paid"
 // @Failure 401,403,404,500 {object} handlers.ErrorResponse
-// @Failure 409 {object} handlers.ErrorResponse "fundraiser is closed"
+// @Failure 409 {object} handlers.ErrorResponse "fundraiser is closed or blocked"
 // @Router /fundraisers/{id}/close [post]
 func (h *Handler) Close(ctx *gin.Context) {
 	fundraiserOfUser, userID, ok := h.fundraiserOfTreasurer(ctx)
@@ -29,7 +29,7 @@ func (h *Handler) Close(ctx *gin.Context) {
 		fundraiserNotFound(ctx)
 		return
 	}
-	if errors.Is(err, fundraiser.ErrClosed) {
+	if errors.Is(err, fundraiser.ErrClosed) || errors.Is(err, fundraiser.ErrBlocked) {
 		handlers.Error(ctx, http.StatusConflict, err.Error())
 		return
 	}
@@ -45,7 +45,7 @@ func (h *Handler) Close(ctx *gin.Context) {
 // @Param id path int true "fundraiser id"
 // @Success 200 {array} ClosingRefundPreviewResponse "what each payer would get back for each child if the treasurer closed the fundraiser now"
 // @Failure 401,403,404,500 {object} handlers.ErrorResponse
-// @Failure 409 {object} handlers.ErrorResponse "fundraiser is closed"
+// @Failure 409 {object} handlers.ErrorResponse "fundraiser is closed or blocked"
 // @Router /fundraisers/{id}/closing-refunds/preview [get]
 func (h *Handler) PreviewClosingRefunds(ctx *gin.Context) {
 	openFundraiser, ok := h.openFundraiserOfTreasurer(ctx)
@@ -73,6 +73,10 @@ func (h *Handler) openFundraiserOfTreasurer(ctx *gin.Context) (*fundraisermodel.
 	}
 	if fundraiserOfUser.ClosedAt != nil {
 		handlers.Error(ctx, http.StatusConflict, fundraiser.ErrClosed.Error())
+		return nil, false
+	}
+	if fundraiserOfUser.IsBlocked {
+		handlers.Error(ctx, http.StatusConflict, fundraiser.ErrBlocked.Error())
 		return nil, false
 	}
 	return fundraiserOfUser, true

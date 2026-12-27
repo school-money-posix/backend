@@ -329,7 +329,7 @@ func theatreTrip(id float64, isTreasurer bool) map[string]any {
 		"goal": "Theatre trip", "description": "Tickets and the bus", "logoUrl": nil,
 		"startDate": "2027-01-10", "endDate": "2027-01-31", "amountPerChild": 4500.0,
 		"childrenCount": 0.0, "targetAmount": 0.0, "collectedAmount": 0.0, "paidOutAmount": 0.0,
-		"iban": testIBAN, "balance": 0.0, "closedAt": nil, "isTreasurer": isTreasurer,
+		"iban": testIBAN, "balance": 0.0, "closedAt": nil, "isBlocked": false, "isTreasurer": isTreasurer,
 	}
 }
 

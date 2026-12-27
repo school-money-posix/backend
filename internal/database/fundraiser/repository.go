@@ -19,6 +19,7 @@ var (
 	ErrMoneyPaidOut         = errors.New("cannot withdraw while money is paid out of the fundraiser")
 	ErrReturnExceedsPaidOut = errors.New("cannot return more than was paid out")
 	ErrClosed               = errors.New("fundraiser is closed")
+	ErrBlocked              = errors.New("fundraiser is blocked")
 )
 
 type FundraiserRepository interface {

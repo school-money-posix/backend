@@ -36,7 +36,8 @@ const (
 	paidChildOf = `id IN (SELECT child_id FROM fundraiser_payments WHERE fundraiser_id = ? AND NOT is_closing_refund GROUP BY child_id HAVING sum(amount) > 0)`
 
 	refundablePayments = `child_id = ? AND fundraiser_id IN (SELECT id FROM fundraisers WHERE class_id = ? AND closed_at IS NULL
-		AND (SELECT coalesce(sum(amount), 0) FROM fundraiser_payouts WHERE fundraiser_id = fundraisers.id) = 0)`
+		AND (SELECT coalesce(sum(amount), 0) FROM fundraiser_payouts WHERE fundraiser_id = fundraisers.id) = 0
+		AND NOT ` + Blocked + `)`
 )
 
 func (repo *fundraiserRepository) Create(ctx context.Context, f fundraisermodel.Fundraiser) (*fundraisermodel.Fundraiser, error) {
@@ -387,6 +388,13 @@ func lockOpenFundraiser(ctx context.Context, tx *gorm.DB, id int64) (fundraiserm
 	}
 	if fundraiser.ClosedAt != nil {
 		return fundraisermodel.Fundraiser{}, ErrClosed
+	}
+	blocked, err := gorm.G[fundraisermodel.Fundraiser](tx).Where("id = ?", id).Where(Blocked).Count(ctx, "*")
+	if err != nil {
+		return fundraisermodel.Fundraiser{}, err
+	}
+	if blocked > 0 {
+		return fundraisermodel.Fundraiser{}, ErrBlocked
 	}
 	return fundraiser, nil
 }

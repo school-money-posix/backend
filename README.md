@@ -45,7 +45,7 @@ Every class gets a 6-character access code that the treasurer passes to parents 
 
 `GET /classes/{id}/join-requests` lists the pending children. The treasurer accepts one with `POST /classes/{id}/join-requests/{childId}/approve` and rejects one with `DELETE /classes/{id}/join-requests/{childId}`; a rejected child can ask again. Until a child is approved, its parents see the class in `GET /classes`, but `GET /classes/{id}` returns `404`.
 
-`GET /classes/{id}/children` lists the approved children with their birth dates and their parents' e-mails, and everyone in the class can see it. `DELETE /classes/{id}/children/{childId}` takes a child out of the class. The treasurer can remove any child, a parent only their own, which also withdraws a pending request. Everything paid for a removed child in the open fundraisers of the class goes back to the wallets of whoever paid it, in the same transaction, as "Refund for …" transfers that show up in the payments of each fundraiser. A fundraiser with paid out money keeps the payments, and the payers get their share when it is closed.
+`GET /classes/{id}/children` lists the approved children with their birth dates and their parents' e-mails, and everyone in the class can see it. `DELETE /classes/{id}/children/{childId}` takes a child out of the class. The treasurer can remove any child, a parent only their own, which also withdraws a pending request. Everything paid for a removed child in the open fundraisers of the class goes back to the wallets of whoever paid it, in the same transaction, as "Refund for …" transfers that show up in the payments of each fundraiser. A fundraiser that is blocked or has paid out money keeps the payments, and the payers get their share when it is closed.
 
 A child that is in a class can't be deleted (`409`) until it is removed from the class. A child that has been paid for in a fundraiser can't be deleted at all, so the history of payments stays complete. Deleting a pending child deletes its request too.
 
@@ -100,7 +100,7 @@ While `paidOutAmount` is above zero nobody gets money back: withdrawing is `409`
 
 `POST /fundraisers/{id}/close` closes the fundraiser for good and returns it with `closedAt`, which is `null` while it is open. Only the treasurer can do it. In the same transaction everything left in the account goes back to the wallets of the payers, split in proportion to how much each of them paid for each child, rounded down to whole grosze, with the grosze left over given one each to the payers in the order they first paid; the transfers have "Closing refund for …" and the child's name as details. Closing refunds are in the payments list with `isClosingRefund`, but they don't count in `collectedAmount` or in the `paidAmount` and `status` of a child, which stay as they were. A closed fundraiser can still be read, but every change to it, its money or its logo returns `409`. Removing a child from the class refunds nothing from closed fundraisers. `childrenCount`, `targetAmount` and `children` still follow the class after closing.
 
-`GET /fundraisers/{id}/closing-refunds/preview` shows the treasurer what closing now would give back, before they confirm it: for every payer and child the `paidAmount` and the refunded `amount`. It moves no money, leaves out payers who get nothing and is `409` once the fundraiser is closed.
+`GET /fundraisers/{id}/closing-refunds/preview` shows the treasurer what closing now would give back, before they confirm it: for every payer and child the `paidAmount` and the refunded `amount`. It moves no money, leaves out payers who get nothing and is `409` once the fundraiser is closed or while it is blocked.
 
 The treasurer adds invoices and receipts for what was bought, and everyone in the class can see and download them. Adding one takes three requests:
 
@@ -109,6 +109,8 @@ The treasurer adds invoices and receipts for what was bought, and everyone in th
 3. `POST /fundraisers/{id}/invoices` takes the `uploadId`, a `description` of up to 140 characters, an `amount` in grosze and the `date` of the invoice (`YYYY-MM-DD`). It returns `409` if the file is not there: it was never uploaded, or it expired, which happens 15 minutes after the upload.
 
 `GET /fundraisers/{id}/invoices` lists the invoices, last added first. `GET /fundraisers/{id}/invoices/{invoiceId}/download-url` returns a `downloadUrl` that works for 5 minutes, so ask for it when the user opens the file. No invoices can be added to a closed fundraiser (`409`), but the ones it has can still be downloaded.
+
+An admin can block a fundraiser. `isBlocked` is `true` while an open fundraiser, its class or its treasurer is blocked; the response doesn't say which one or why. The fundraiser can still be read, with its payments, payouts, invoices and report, but every change returns `409` with `fundraiser is blocked`: editing it, its logo, payments, withdrawals, payouts, returns, adding invoices and closing. The preview of closing refunds is `409` too. When a child leaves the class while the fundraiser is blocked, what was paid for it is not refunded: it stays in the fundraiser, also after the block is lifted, and the payers get their share when the fundraiser is closed. A closed fundraiser is never blocked, so its `isBlocked` is always `false`.
 
 Notes for the frontend, where Figma differs from this API:
 
@@ -179,6 +181,8 @@ The `/admin` endpoints need the `admin` role; any other user gets `403`.
 Both lists take `limit` and `offset` and return `total` like the list of users.
 
 `POST /admin/classes/{id}/block`, `POST /admin/classes/{id}/unblock`, `POST /admin/fundraisers/{id}/block` and `POST /admin/fundraisers/{id}/unblock` take the same `reason` as for users and return `204`. An unknown id returns `404`. Blocking something that already has its own block, unblocking something that doesn't, and blocking a closed fundraiser return `409`. These blocks are also kept after they are lifted.
+
+Blocking a fundraiser stops every change to it and its money, as described in "Fundraisers". Blocking a class or a treasurer does the same to all open fundraisers of the class, or of every class of the treasurer, until that block is lifted.
 
 For the frontend: hide "Zablokuj" for a closed fundraiser, although Figma 8.3 shows it, and show "Odblokuj" only when `block` is set.
 
