@@ -14,4 +14,5 @@ type Class struct {
 	CreatedAt             time.Time `gorm:"not null"`
 	Memberships           []ClassMembership
 	ChildrenCount         int64 `gorm:"->;-:migration"`
+	ActiveFundraisersCount int64 `gorm:"->;-:migration"`
 }

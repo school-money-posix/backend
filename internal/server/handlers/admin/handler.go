@@ -100,7 +100,7 @@ func (h *Handler) GetUser(ctx *gin.Context) {
 // @Param body body ReasonRequest true "reason of the block, max 1000 characters"
 // @Success 204
 // @Failure 400,401,403,404,500 {object} handlers.ErrorResponse
-// @Failure 409 {object} handlers.ErrorResponse "user is already blocked"
+// @Failure 409 {object} handlers.ErrorResponse "already blocked"
 // @Router /admin/users/{id}/block [post]
 func (h *Handler) BlockUser(ctx *gin.Context) {
 	h.changeBlock(ctx, "block user", h.admin.BlockUser)
@@ -111,7 +111,7 @@ func (h *Handler) BlockUser(ctx *gin.Context) {
 // @Param body body ReasonRequest true "reason of lifting the block, max 1000 characters"
 // @Success 204
 // @Failure 400,401,403,404,500 {object} handlers.ErrorResponse
-// @Failure 409 {object} handlers.ErrorResponse "user is not blocked"
+// @Failure 409 {object} handlers.ErrorResponse "not blocked"
 // @Router /admin/users/{id}/unblock [post]
 func (h *Handler) UnblockUser(ctx *gin.Context) {
 	h.changeBlock(ctx, "unblock user", h.admin.UnblockUser)
