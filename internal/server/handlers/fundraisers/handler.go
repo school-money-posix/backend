@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"school-money-posix/backend/internal/database/class"
 	"school-money-posix/backend/internal/database/fundraiser"
 	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/model"
@@ -86,6 +87,7 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 // @Param body body CreateFundraiserRequest true "fundraiser of a class of the current treasurer; dates are YYYY-MM-DD and amountPerChild is in grosze"
 // @Success 201 {object} FundraiserResponse
 // @Failure 400,401,403,404,500 {object} handlers.ErrorResponse
+// @Failure 409 {object} handlers.ErrorResponse "class is blocked"
 // @Router /fundraisers [post]
 func (h *Handler) Create(ctx *gin.Context) {
 	userID, ok := middleware.UserID(ctx)
@@ -116,6 +118,10 @@ func (h *Handler) Create(ctx *gin.Context) {
 	}
 	if c.TreasurerID != userID {
 		onlyTreasurer(ctx)
+		return
+	}
+	if c.IsBlocked {
+		handlers.Error(ctx, http.StatusConflict, class.ErrBlocked.Error())
 		return
 	}
 	newFundraiser.ClassID = c.ID

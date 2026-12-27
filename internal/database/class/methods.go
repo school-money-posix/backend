@@ -60,7 +60,7 @@ func (r *classRepository) GetForUser(ctx context.Context, id, userID int64) (*mo
 
 func (r *classRepository) withChildrenOf(userID int64) gorm.ChainInterface[model.Class] {
 	return gorm.G[model.Class](r.db).
-		Select("classes.*, (SELECT count(*) FROM class_memberships WHERE class_id = classes.id AND joined_at IS NOT NULL) AS children_count").
+		Select("classes.*, (SELECT count(*) FROM class_memberships WHERE class_id = classes.id AND joined_at IS NOT NULL) AS children_count, "+Blocked+" AS is_blocked").
 		Preload("Treasurer", nil).
 		Preload("Memberships", func(db gorm.PreloadBuilder) error {
 			db.Where("child_id IN (?)", r.childrenOf(userID)).Order("child_id")
@@ -99,7 +99,7 @@ func (r *classRepository) Join(ctx context.Context, childID, requestedByID int64
 	err := gorm.G[model.ClassMembership](r.db).Raw(`
 		INSERT INTO class_memberships (child_id, class_id, requested_by_id, requested_at, joined_at)
 		SELECT ?, id, ?, now(), CASE WHEN requires_approval THEN NULL ELSE now() END
-		FROM classes WHERE access_code = ?
+		FROM classes WHERE access_code = ? AND NOT `+Blocked+`
 		RETURNING *`,
 		childID, requestedByID, accessCode,
 	).Scan(ctx, &m)
@@ -107,7 +107,10 @@ func (r *classRepository) Join(ctx context.Context, childID, requestedByID int64
 		return nil, err
 	}
 	if m.ClassID == 0 {
-		return nil, gorm.ErrRecordNotFound
+		if _, err := gorm.G[model.Class](r.db).Where("access_code = ?", accessCode).First(ctx); err != nil {
+			return nil, err
+		}
+		return nil, ErrBlocked
 	}
 
 	c, err := r.get(ctx, m.ClassID)
@@ -158,6 +161,13 @@ func (r *classRepository) RemoveChild(ctx context.Context, classID, childID int6
 			Delete(ctx)
 		if err := oneRow(rows, err); err != nil {
 			return err
+		}
+		blocked, err := gorm.G[model.Class](tx).Where("id = ?", classID).Where(Blocked).Count(ctx, "*")
+		if err != nil {
+			return err
+		}
+		if blocked > 0 {
+			return ErrBlocked
 		}
 		return fundraiser.RefundRemovedChild(ctx, tx, classID, childID)
 	})
