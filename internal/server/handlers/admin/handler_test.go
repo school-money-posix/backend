@@ -26,6 +26,7 @@ const adminID = int64(1)
 var registered = time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)
 
 type fakeAdmin struct {
+	adminStore
 	list     *adminrepo.UserList
 	details  *adminrepo.UserDetails
 	gotID    int64

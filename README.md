@@ -156,7 +156,7 @@ Both detailed reports show every visible operation newest first, breaking ties b
 
 Amount due is the shortfall for each approved child in an open fundraiser, with a minimum of zero. The report shows “—” for a former child or a closed fundraiser and counts zero toward the total.
 
-### Admin users
+### Admin
 
 The `/admin` endpoints need the `admin` role; any other user gets `403`.
 
@@ -165,6 +165,22 @@ The `/admin` endpoints need the `admin` role; any other user gets `403`.
 `GET /admin/users/{id}` returns the details of a user: the same fields as in the list, `classes` with the classes they treasure or have an approved child in (`id`, `name`, `school`, `isTreasurer`), their `children` with the class each one is in and whether the child is `pending` or `active` there (`class` is `null` for a child without a class; birth dates are not included), and `blocks`, the whole history of their blocks, newest first. A block in the history has the reason and the admin who blocked the user, and once it is lifted also the date, the reason and the admin who lifted it. An admin or an unknown id returns `404`.
 
 `POST /admin/users/{id}/block` and `POST /admin/users/{id}/unblock` take a required `reason` (up to 1000 characters) and return `204`. A blocked user is turned away at once: their requests, `POST /auth/login` and `POST /auth/refresh` all return `403` with `account is blocked`, and the cookies of a refresh are cleared. Login checks the password first, so the answer doesn't show whether an account is blocked to someone who doesn't know it. Blocking a blocked user or unblocking an active one returns `409`, and an admin can't be blocked (`403`). Every block is kept with its reason, who did it and when, and the reason of lifting it, so the history stays after an unblock; while a user is blocked, `block` in their list entry has the date and the reason.
+
+`GET /admin/classes` lists all classes, newest first. `search` matches a part of the class name, the school, or the treasurer's name or e-mail, and `status` is `active` or `blocked`. Each class has its `treasurer`, `childrenCount` with the approved children, `activeFundraisersCount` with the fundraisers that are neither closed nor blocked, and `block` with the date and the reason while the class is blocked.
+
+`GET /admin/fundraisers` lists all fundraisers, newest first. `search` matches a part of the goal or the class name, and `status` is one of:
+
+- `closed`: the treasurer has closed the fundraiser. It stays `closed` even if its class or treasurer is blocked.
+- `blocked`: the fundraiser is not closed, and it, its class or its treasurer is blocked.
+- `open`: any other fundraiser.
+
+`block` has the date and the reason of the fundraiser's own block only. With `status: "blocked"` and `block: null` the block is on the class or the treasurer: it has to be lifted there, and unblocking the fundraiser returns `409`. Lifting the block of a class or a treasurer doesn't lift the fundraiser's own block.
+
+Both lists take `limit` and `offset` and return `total` like the list of users.
+
+`POST /admin/classes/{id}/block`, `POST /admin/classes/{id}/unblock`, `POST /admin/fundraisers/{id}/block` and `POST /admin/fundraisers/{id}/unblock` take the same `reason` as for users and return `204`. An unknown id returns `404`. Blocking something that already has its own block, unblocking something that doesn't, and blocking a closed fundraiser return `409`. These blocks are also kept after they are lifted.
+
+For the frontend: hide "Zablokuj" for a closed fundraiser, although Figma 8.3 shows it, and show "Odblokuj" only when `block` is set.
 
 ### Tests
 

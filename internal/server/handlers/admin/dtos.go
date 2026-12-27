@@ -7,6 +7,7 @@ import (
 
 	adminrepo "school-money-posix/backend/internal/database/admin"
 	"school-money-posix/backend/internal/model"
+	fundraisermodel "school-money-posix/backend/internal/model/fundraiser"
 	"school-money-posix/backend/internal/server/handlers/avatar"
 	"school-money-posix/backend/internal/storage"
 )
@@ -197,4 +198,126 @@ func newUserDetailsResponse(d *adminrepo.UserDetails, store storage.Storage) Use
 		resp.Blocks = append(resp.Blocks, record)
 	}
 	return resp
+}
+
+type ClassesQuery struct {
+	Search string `form:"search" binding:"max=100"`
+	Status string `form:"status" binding:"omitempty,oneof=active blocked"`
+	Limit  int    `form:"limit,default=20" binding:"min=1,max=100"`
+	Offset int    `form:"offset" binding:"min=0"`
+}
+
+type TreasurerResponse struct {
+	ID        int64   `json:"id"`
+	FirstName string  `json:"firstName"`
+	LastName  string  `json:"lastName"`
+	Email     string  `json:"email"`
+	AvatarURL *string `json:"avatarUrl"`
+}
+
+func newTreasurerResponse(u *model.User, store storage.Storage) TreasurerResponse {
+	return TreasurerResponse{
+		ID:        u.ID,
+		FirstName: u.FirstName,
+		LastName:  u.LastName,
+		Email:     u.Email,
+		AvatarURL: avatar.URL(store, u.AvatarID),
+	}
+}
+
+type ClassListItemResponse struct {
+	ID                     int64             `json:"id"`
+	Name                   string            `json:"name" example:"3B"`
+	School                 string            `json:"school" example:"SP 12 Lodz"`
+	Treasurer              TreasurerResponse `json:"treasurer"`
+	ChildrenCount          int64             `json:"childrenCount" example:"24"`
+	ActiveFundraisersCount int64             `json:"activeFundraisersCount" example:"2"`
+	Status                 adminrepo.Status  `json:"status" enums:"active,blocked"`
+	Block                  *BlockResponse    `json:"block" extensions:"x-nullable"`
+}
+
+func newClassListItemResponse(it adminrepo.ClassListItem, store storage.Storage) ClassListItemResponse {
+	resp := ClassListItemResponse{
+		ID:                     it.Class.ID,
+		Name:                   it.Class.Name,
+		School:                 it.Class.School,
+		Treasurer:              newTreasurerResponse(&it.Class.Treasurer, store),
+		ChildrenCount:          it.Class.ChildrenCount,
+		ActiveFundraisersCount: it.Class.ActiveFundraisersCount,
+		Status:                 adminrepo.StatusActive,
+	}
+	if it.Block != nil {
+		resp.Status = adminrepo.StatusBlocked
+		resp.Block = &BlockResponse{BlockedAt: it.Block.BlockedAt, Reason: it.Block.Reason}
+	}
+	return resp
+}
+
+type ClassesResponse struct {
+	Items []ClassListItemResponse `json:"items"`
+	Total int64                   `json:"total"`
+}
+
+func newClassesResponse(list *adminrepo.ClassList, store storage.Storage) ClassesResponse {
+	items := make([]ClassListItemResponse, 0, len(list.Items))
+	for _, it := range list.Items {
+		items = append(items, newClassListItemResponse(it, store))
+	}
+	return ClassesResponse{Items: items, Total: list.Total}
+}
+
+type FundraisersQuery struct {
+	Search string `form:"search" binding:"max=100"`
+	Status string `form:"status" binding:"omitempty,oneof=open closed blocked"`
+	Limit  int    `form:"limit,default=20" binding:"min=1,max=100"`
+	Offset int    `form:"offset" binding:"min=0"`
+}
+
+type FundraiserClassResponse struct {
+	ID     int64  `json:"id"`
+	Name   string `json:"name" example:"3B"`
+	School string `json:"school" example:"SP 12 Lodz"`
+}
+
+type FundraiserListItemResponse struct {
+	ID              int64                   `json:"id"`
+	Goal            string                  `json:"goal" example:"Theatre trip"`
+	Class           FundraiserClassResponse `json:"class"`
+	Treasurer       TreasurerResponse       `json:"treasurer"`
+	CollectedAmount int64                   `json:"collectedAmount" example:"88000"`
+	TargetAmount    int64                   `json:"targetAmount" example:"96000"`
+	EndDate         string                  `json:"endDate" example:"2026-12-15"`
+	Status          fundraisermodel.Status  `json:"status" enums:"open,closed,blocked"`
+	Block           *BlockResponse          `json:"block" extensions:"x-nullable"`
+}
+
+func newFundraiserListItemResponse(it adminrepo.FundraiserListItem, store storage.Storage) FundraiserListItemResponse {
+	f := it.Fundraiser
+	resp := FundraiserListItemResponse{
+		ID:              f.ID,
+		Goal:            f.Goal,
+		Class:           FundraiserClassResponse{ID: f.Class.ID, Name: f.Class.Name, School: f.Class.School},
+		Treasurer:       newTreasurerResponse(&f.Class.Treasurer, store),
+		CollectedAmount: f.CollectedAmount,
+		TargetAmount:    f.TargetAmount(),
+		EndDate:         f.EndDate.Format(time.DateOnly),
+		Status:          f.Status(),
+	}
+	if it.Block != nil {
+		resp.Block = &BlockResponse{BlockedAt: it.Block.BlockedAt, Reason: it.Block.Reason}
+	}
+	return resp
+}
+
+type FundraisersResponse struct {
+	Items []FundraiserListItemResponse `json:"items"`
+	Total int64                        `json:"total"`
+}
+
+func newFundraisersResponse(list *adminrepo.FundraiserList, store storage.Storage) FundraisersResponse {
+	items := make([]FundraiserListItemResponse, 0, len(list.Items))
+	for _, it := range list.Items {
+		items = append(items, newFundraiserListItemResponse(it, store))
+	}
+	return FundraisersResponse{Items: items, Total: list.Total}
 }
