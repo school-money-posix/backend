@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"school-money-posix/backend/internal/database/report"
+	"school-money-posix/backend/internal/model"
 	"school-money-posix/backend/internal/reportpdf"
 	"school-money-posix/backend/internal/server/handlers"
 	"school-money-posix/backend/internal/server/middleware"
@@ -23,6 +24,7 @@ type reportStore interface {
 	Class(ctx context.Context, id, userID int64, now time.Time) (*report.ClassReport, error)
 	Fundraiser(ctx context.Context, id, userID int64, now time.Time) (*report.FundraiserReport, error)
 	Child(ctx context.Context, id, userID int64, now time.Time) (*report.ChildReport, error)
+	System(ctx context.Context, now time.Time) (*report.SystemReport, error)
 }
 
 type Handler struct {
@@ -39,6 +41,7 @@ func (h *Handler) RegisterRoutes(r *gin.RouterGroup) {
 	r.GET("/classes/:id/report", h.Class)
 	r.GET("/fundraisers/:id/report", h.Fundraiser)
 	r.GET("/children/:id/report", h.Child)
+	r.GET("/admin/report", middleware.RequireRole(model.RoleAdmin), h.System)
 }
 
 // @Tags reports
@@ -111,6 +114,15 @@ func (h *Handler) Child(ctx *gin.Context) {
 	h.send(ctx, "child", data.Name, data.GeneratedAt, childDocument(data))
 }
 
+func (h *Handler) System(ctx *gin.Context) {
+	data, err := h.reports.System(ctx.Request.Context(), h.now())
+	if err != nil {
+		handlers.InternalError(ctx, "load system report", err)
+		return
+	}
+	h.send(ctx, "system", "", data.GeneratedAt, systemDocument(data))
+}
+
 func reportIDs(ctx *gin.Context, kind string) (int64, int64, bool) {
 	userID, ok := middleware.UserID(ctx)
 	if !ok {
@@ -140,7 +152,11 @@ func (h *Handler) send(ctx *gin.Context, kind, name string, generated time.Time,
 		handlers.InternalError(ctx, "generate "+kind+" report", err)
 		return
 	}
-	filename := kind + "-report-" + filenamePart(name) + "-" + generated.Format(time.DateOnly) + ".pdf"
+	filename := kind + "-report-"
+	if name != "" {
+		filename += filenamePart(name) + "-"
+	}
+	filename += generated.Format(time.DateOnly) + ".pdf"
 	ctx.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
 	ctx.Header("Cache-Control", "no-store")
 	ctx.Data(http.StatusOK, "application/pdf", pdf)

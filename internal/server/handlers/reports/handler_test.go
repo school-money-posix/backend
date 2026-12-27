@@ -27,6 +27,7 @@ import (
 var generated = time.Date(2026, 12, 8, 9, 15, 0, 0, time.UTC)
 
 type fakeStore struct {
+	reportStore
 	data       *report.ClassReport
 	fundraiser *report.FundraiserReport
 	child      *report.ChildReport

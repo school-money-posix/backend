@@ -124,9 +124,9 @@ Notes for the frontend, where Figma differs from this API:
 
 ### Reports
 
-Each report downloads as a PDF attachment. The server generates it in memory on request and keeps no copy. Errors return JSON without an attachment. A missing or invalid session gives `401`, a blocked account gives `403`, and an unknown or inaccessible resource gives `404`. A failure to read the data or generate the PDF gives `500`.
+Each report downloads as a PDF attachment. The server generates it in memory on request and keeps no copy. Errors return JSON without an attachment. A missing or invalid session gives `401`, a blocked account gives `403`, and an unknown or inaccessible resource gives `404`. The system report is the exception: a user who isn't an admin gets `403`. A failure to read the data or generate the PDF gives `500`.
 
-Class and child reports cover the current school year from 1 September at midnight in `Europe/Warsaw` through today. They include open fundraisers and those closed at or after that midnight, regardless of their planned dates. Figures include the full visible history of each selected fundraiser. A note under the report details indicates when a visible operation predates September.
+Class, child and system reports cover the current school year from 1 September at midnight in `Europe/Warsaw` through today. They include open fundraisers and those closed at or after that midnight, regardless of their planned dates. Figures include the full visible history of each selected fundraiser. In class and child reports, a note under the report details indicates when a visible operation predates September. The system report always has a note that its totals cover the whole history.
 
 **Class report**
 
@@ -140,6 +140,12 @@ The report follows Figma 6.1 with these differences.
 - Recent operations shows up to ten rows. Closing refunds for each fundraiser share one row before the ten most recent rows are selected.
 - Payouts show the treasurer's title without an invoice number because payouts have no invoice link.
 - The closing refunds card appears only when money went back to payers at closing.
+
+**System report**
+
+`GET /admin/report` downloads a file such as `system-report-2026-12-08.pdf`. Only admins can download it.
+
+It has the number of users (without admins), classes and approved children, the total payments, payouts and balance of all classes, and a table of the classes ordered by school and name. Each class has its treasurer, its approved children, the number of its fundraisers from the period, the money they collected and the balance of their accounts. Classes without fundraisers are in the table too, and a blocked class carries the label “(blocked)”. Payments, payouts, refunds and balances are counted as in the class report, so the figures of a class match its own report. There is no list of operations.
 
 **Fundraiser report**
 
@@ -187,6 +193,8 @@ Both lists take `limit` and `offset` and return `total` like the list of users.
 `POST /admin/classes/{id}/block`, `POST /admin/classes/{id}/unblock`, `POST /admin/fundraisers/{id}/block` and `POST /admin/fundraisers/{id}/unblock` take the same `reason` as for users and return `204`. An unknown id returns `404`. Blocking something that already has its own block, unblocking something that doesn't, and blocking a closed fundraiser return `409`. These blocks are also kept after they are lifted.
 
 Blocking a class stops every change in it, as described in "Classes" and "Class membership". Blocking a fundraiser stops every change to it and its money, as described in "Fundraisers". Blocking a class or a treasurer does the same to all open fundraisers of the class, or of every class of the treasurer, until that block is lifted.
+
+`GET /admin/report` downloads the financial report of all classes as a PDF. It is described in "Reports".
 
 For the frontend: hide "Zablokuj" for a closed fundraiser, although Figma 8.3 shows it, and show "Odblokuj" only when `block` is set.
 
