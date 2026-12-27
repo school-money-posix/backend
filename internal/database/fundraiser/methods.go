@@ -16,14 +16,15 @@ import (
 )
 
 const (
-	withTotals = `fundraisers.*,
+	WithTotals = `fundraisers.*,
 		(SELECT count(*) FROM (
 			SELECT child_id FROM class_memberships WHERE class_id = fundraisers.class_id AND joined_at IS NOT NULL
 			UNION
 			SELECT child_id FROM fundraiser_payments WHERE fundraiser_id = fundraisers.id AND NOT is_closing_refund GROUP BY child_id HAVING sum(amount) > 0
 		) AS children_of_fundraiser) AS children_count,
 		(SELECT coalesce(sum(amount), 0) FROM fundraiser_payments WHERE fundraiser_id = fundraisers.id AND NOT is_closing_refund) AS collected_amount,
-		(SELECT coalesce(sum(amount), 0) FROM fundraiser_payouts WHERE fundraiser_id = fundraisers.id) AS paid_out_amount`
+		(SELECT coalesce(sum(amount), 0) FROM fundraiser_payouts WHERE fundraiser_id = fundraisers.id) AS paid_out_amount,
+		` + Blocked + ` AS is_blocked`
 
 	visibleTo = `fundraisers.class_id IN (SELECT id FROM classes WHERE treasurer_id = @user OR id IN (
 		SELECT class_id FROM class_memberships WHERE joined_at IS NOT NULL AND child_id IN (SELECT child_id FROM child_parents WHERE user_id = @user)))`
@@ -96,7 +97,7 @@ func (repo *fundraiserRepository) get(ctx context.Context, id int64) (*fundraise
 
 func (repo *fundraiserRepository) withTotals() gorm.ChainInterface[fundraisermodel.Fundraiser] {
 	return gorm.G[fundraisermodel.Fundraiser](repo.db).
-		Select(withTotals).
+		Select(WithTotals).
 		Preload("Class", nil).
 		Preload("Account", nil)
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"school-money-posix/backend/internal/model"
+	fundraisermodel "school-money-posix/backend/internal/model/fundraiser"
 
 	"gorm.io/gorm"
 )
@@ -32,6 +33,9 @@ type AdminRepository interface {
 	ListClasses(ctx context.Context, params ListClassesParams) (*ClassList, error)
 	BlockClass(ctx context.Context, classID, adminID int64, reason string) error
 	UnblockClass(ctx context.Context, classID, adminID int64, reason string) error
+	ListFundraisers(ctx context.Context, params ListFundraisersParams) (*FundraiserList, error)
+	BlockFundraiser(ctx context.Context, fundraiserID, adminID int64, reason string) error
+	UnblockFundraiser(ctx context.Context, fundraiserID, adminID int64, reason string) error
 }
 
 type adminRepository struct {
@@ -95,4 +99,21 @@ type ClassList struct {
 type ClassListItem struct {
 	Class model.Class
 	Block *model.ClassBlock
+}
+
+type ListFundraisersParams struct {
+	Search string
+	Status fundraisermodel.Status
+	Limit  int
+	Offset int
+}
+
+type FundraiserList struct {
+	Items []FundraiserListItem
+	Total int64
+}
+
+type FundraiserListItem struct {
+	Fundraiser fundraisermodel.Fundraiser
+	Block *fundraisermodel.Block
 }
