@@ -657,6 +657,57 @@ func TestConcurrentMoneyOperationsKeepTheMoney(t *testing.T) {
 	}
 }
 
+func TestConcurrentRefundsToTheSameParentsAllGoThrough(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		refund func(t *testing.T, flow *moneyFlow, other *fundraisermodel.Fundraiser, leaverID int64) error
+	}{
+		{"closing two fundraisers", func(t *testing.T, flow *moneyFlow, other *fundraisermodel.Fundraiser, _ int64) error {
+			_, err := flow.repo.Close(t.Context(), other.ID)
+			return err
+		}},
+		{"closing while a child leaves another class", func(t *testing.T, flow *moneyFlow, other *fundraisermodel.Fundraiser, leaverID int64) error {
+			return class.NewClassRepository(flow.db).RemoveChild(t.Context(), other.ClassID, leaverID)
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for range 10 {
+				flow := setUpMoneyFlow(t, 3000)
+				first, second := flow.newUser(t), flow.newUser(t)
+				flow.topUp(t, first, 10000)
+				flow.topUp(t, second, 10000)
+				payInto := func(f *fundraisermodel.Fundraiser, childID int64, payers ...*model.User) {
+					for _, payer := range payers {
+						if _, err := flow.repo.Pay(t.Context(), payParams(f, childID, payer.ID, 500)); err != nil {
+							t.Fatalf("Pay: %v", err)
+						}
+					}
+				}
+				payInto(flow.trip, flow.addChild(t, first, "Ann"), first, second)
+				other, err := flow.repo.Create(t.Context(), newFundraiser(createClass(t, flow.db, flow.treasurer.ID), 3000))
+				if err != nil {
+					t.Fatalf("create fundraiser: %v", err)
+				}
+				leaverID := createChild(t, flow.db, first.ID, "Ben")
+				joinClass(t, flow.db, leaverID, other.ClassID, first.ID, &startDate)
+				payInto(other, leaverID, second, first)
+
+				var closeErr, refundErr error
+				var refunds sync.WaitGroup
+				refunds.Go(func() { _, closeErr = flow.repo.Close(t.Context(), flow.trip.ID) })
+				refunds.Go(func() { refundErr = test.refund(t, flow, other, leaverID) })
+				refunds.Wait()
+				if closeErr != nil || refundErr != nil {
+					t.Fatalf("Close = %v, the other refund = %v, want both to go through", closeErr, refundErr)
+				}
+				flow.assertMoneyKept(t)
+				flow.assertWallet(t, first, 10000)
+				flow.assertWallet(t, second, 10000)
+			}
+		})
+	}
+}
+
 func TestRandomMoneyOperationsKeepTheMoney(t *testing.T) {
 	for seed := range uint64(5) {
 		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
