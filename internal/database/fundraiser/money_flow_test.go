@@ -222,6 +222,51 @@ func (flow *moneyFlow) assertMoneyKept(t *testing.T) {
 	if trip.Account.Balance != shown {
 		t.Fatalf("fundraiser shows %d collected and %d paid out, but its account holds %d", trip.CollectedAmount, trip.PaidOutAmount, trip.Account.Balance)
 	}
+	if trip.PaidOutAmount < 0 {
+		t.Fatalf("fundraiser shows %d paid out, more came back than was paid out", trip.PaidOutAmount)
+	}
+	flow.assertRefundsGoBackToWhoPaid(t)
+}
+
+func (flow *moneyFlow) assertRefundsGoBackToWhoPaid(t *testing.T) {
+	t.Helper()
+	var unmatched []int64
+	err := flow.db.Raw(`SELECT p.id FROM fundraiser_payments p
+		JOIN transfers t ON t.id = p.transfer_id
+		JOIN fundraisers f ON f.id = p.fundraiser_id
+		WHERE abs(p.amount) <> t.amount
+			OR p.amount > 0 AND t.to_account_id IS DISTINCT FROM f.account_id
+			OR p.amount < 0 AND t.from_account_id IS DISTINCT FROM f.account_id
+		ORDER BY p.id`).
+		Scan(&unmatched).
+		Error
+	if err != nil {
+		t.Fatalf("match payments with their transfers: %v", err)
+	}
+	if len(unmatched) > 0 {
+		t.Fatalf("payments %v do not match their transfers", unmatched)
+	}
+
+	var gotBackMore []struct {
+		ChildID  int64
+		WalletID int64
+		Paid     int64
+	}
+	err = flow.db.Raw(`SELECT p.child_id,
+			CASE WHEN p.amount > 0 THEN t.from_account_id ELSE t.to_account_id END AS wallet_id,
+			sum(p.amount) AS paid
+		FROM fundraiser_payments p
+		JOIN transfers t ON t.id = p.transfer_id
+		GROUP BY p.fundraiser_id, 1, 2
+		HAVING sum(p.amount) < 0`).
+		Scan(&gotBackMore).
+		Error
+	if err != nil {
+		t.Fatalf("sum payments of every payer: %v", err)
+	}
+	if len(gotBackMore) > 0 {
+		t.Fatalf("payers got back more than they paid for a child: %+v", gotBackMore)
+	}
 }
 
 type moneySnapshot struct {
