@@ -154,10 +154,24 @@ func (flow *moneyFlow) removeChild(t *testing.T, childID int64) {
 
 func (flow *moneyFlow) closeTrip(t *testing.T) {
 	t.Helper()
+	before := flow.shownTrip(t)
 	if _, err := flow.repo.Close(t.Context(), flow.trip.ID); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
+	after := flow.shownTrip(t)
+	if after.CollectedAmount != before.CollectedAmount || after.PaidOutAmount != before.PaidOutAmount {
+		t.Fatalf("closing changed the totals to %d collected and %d paid out, want %d and %d", after.CollectedAmount, after.PaidOutAmount, before.CollectedAmount, before.PaidOutAmount)
+	}
 	flow.assertMoneyKept(t)
+}
+
+func (flow *moneyFlow) shownTrip(t *testing.T) *fundraisermodel.Fundraiser {
+	t.Helper()
+	trip, err := flow.repo.GetForUser(t.Context(), flow.trip.ID, flow.treasurer.ID)
+	if err != nil {
+		t.Fatalf("GetForUser: %v", err)
+	}
+	return trip
 }
 
 func (flow *moneyFlow) assertWallet(t *testing.T, owner *model.User, want int64) {
@@ -195,6 +209,15 @@ func (flow *moneyFlow) assertMoneyKept(t *testing.T) {
 	}
 	if want := flow.toppedUp - flow.sentOut; total != want {
 		t.Fatalf("all accounts hold %d, want the %d topped up minus the %d sent out", total, flow.toppedUp, flow.sentOut)
+	}
+
+	trip := flow.shownTrip(t)
+	shown := trip.CollectedAmount - trip.PaidOutAmount
+	if trip.ClosedAt != nil {
+		shown = 0
+	}
+	if trip.Account.Balance != shown {
+		t.Fatalf("fundraiser shows %d collected and %d paid out, but its account holds %d", trip.CollectedAmount, trip.PaidOutAmount, trip.Account.Balance)
 	}
 }
 
