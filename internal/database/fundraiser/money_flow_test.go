@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"math/rand/v2"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -300,11 +301,16 @@ func (flow *moneyFlow) assertMovesNothing(t *testing.T, operation string, want e
 	if err := run(); !errors.Is(err, want) {
 		t.Fatalf("%s = %v, want %v", operation, err, want)
 	}
+	flow.assertNothingMovedSince(t, operation, before)
+	flow.assertMoneyKept(t)
+}
+
+func (flow *moneyFlow) assertNothingMovedSince(t *testing.T, operation string, before moneySnapshot) {
+	t.Helper()
 	after := flow.snapshot(t)
 	if !maps.Equal(after.balances, before.balances) || after.transfers != before.transfers || after.payments != before.payments || after.payouts != before.payouts {
 		t.Fatalf("%s changed the money: %+v, want %+v", operation, after, before)
 	}
-	flow.assertMoneyKept(t)
 }
 
 type moneyOperation struct {
@@ -647,6 +653,118 @@ func TestConcurrentMoneyOperationsKeepTheMoney(t *testing.T) {
 				t.Fatalf("fundraiser is still open after closing")
 			}
 			flow.assertWallet(t, flow.treasurer, trip.PaidOutAmount)
+		})
+	}
+}
+
+func TestRandomMoneyOperationsKeepTheMoney(t *testing.T) {
+	for seed := range uint64(5) {
+		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
+			random := rand.New(rand.NewPCG(seed, 26))
+			flow := setUpMoneyFlow(t, 3000)
+			flow.addExternalAccount(t, flow.treasurer)
+			people := []*model.User{flow.treasurer}
+			parentOf := make(map[int64]*model.User)
+			var children []int64
+			for i, kids := range [][]string{{"Ann", "Ben"}, {"Cid"}, {"Dot"}} {
+				parent := flow.newUser(t)
+				flow.addExternalAccount(t, parent)
+				flow.topUp(t, parent, 6000+int64(i)*1000)
+				people = append(people, parent)
+				for _, name := range kids {
+					childID := flow.addChild(t, parent, name)
+					parentOf[childID] = parent
+					children = append(children, childID)
+				}
+			}
+			inClass := make(map[int64]bool)
+			for _, childID := range children {
+				inClass[childID] = true
+			}
+			ctx := t.Context()
+			classes := class.NewClassRepository(flow.db)
+
+			operations := []string{
+				"Deposit", "TransferToExternalAccount",
+				"Pay", "Pay", "Pay", "Pay", "Withdraw", "Withdraw",
+				"CreatePayout", "CreateReturn", "CreateReturn", "Update",
+				"RemoveChild", "JoinClass", "JoinClass",
+			}
+			var last string
+			defer func() {
+				if t.Failed() {
+					t.Logf("failed after %s", last)
+				}
+			}()
+			for step := range 150 {
+				operation := operations[random.IntN(len(operations))]
+				person := people[random.IntN(len(people))]
+				childID := children[random.IntN(len(children))]
+				amount := 1 + random.Int64N(3000)
+				if operation == "RemoveChild" || operation == "JoinClass" {
+					var candidates []int64
+					for _, id := range children {
+						if inClass[id] == (operation == "RemoveChild") {
+							candidates = append(candidates, id)
+						}
+					}
+					if len(candidates) == 0 {
+						continue
+					}
+					childID = candidates[random.IntN(len(candidates))]
+				}
+				before := flow.snapshot(t)
+				var err error
+				switch operation {
+				case "Deposit":
+					if _, err := flow.wallets.Deposit(ctx, person.ID, amount, "Wallet top-up", "BLIK"); err != nil {
+						t.Fatalf("step %d: Deposit: %v", step, err)
+					}
+					flow.toppedUp += amount
+				case "TransferToExternalAccount":
+					if _, err = flow.wallets.TransferToExternalAccount(ctx, person.ID, amount, "Rent"); err == nil {
+						flow.sentOut += amount
+					}
+				case "Pay":
+					_, err = flow.repo.Pay(ctx, payParams(flow.trip, childID, person.ID, amount))
+				case "Withdraw":
+					_, err = flow.repo.Withdraw(ctx, flow.withdrawParams(childID, person))
+				case "CreatePayout":
+					_, err = flow.repo.CreatePayout(ctx, flow.payoutParams(amount))
+				case "CreateReturn":
+					if paidOut := flow.shownTrip(t).PaidOutAmount; paidOut > 0 && random.IntN(2) == 0 {
+						amount = paidOut
+					}
+					_, err = flow.repo.CreateReturn(ctx, flow.payoutParams(amount))
+				case "Update":
+					amount = 1000 + random.Int64N(4000)
+					if _, err := flow.repo.Update(ctx, flow.trip.ID, newFundraiser(flow.trip.ClassID, amount)); err != nil {
+						t.Fatalf("step %d: Update: %v", step, err)
+					}
+				case "RemoveChild":
+					if err := classes.RemoveChild(ctx, flow.trip.ClassID, childID); err != nil {
+						t.Fatalf("step %d: RemoveChild: %v", step, err)
+					}
+					inClass[childID] = false
+				case "JoinClass":
+					joinClass(t, flow.db, childID, flow.trip.ClassID, parentOf[childID].ID, &startDate)
+					inClass[childID] = true
+				}
+
+				operation = fmt.Sprintf("step %d: %s (user %d, child %d, amount %d)", step, operation, person.ID, childID, amount)
+				last = operation
+				succeeded := succeededOrRefused(t, operation, err)
+				if t.Failed() {
+					t.FailNow()
+				}
+				if !succeeded {
+					flow.assertNothingMovedSince(t, operation, before)
+				}
+				flow.assertMoneyKept(t)
+			}
+
+			flow.closeTrip(t)
+			flow.assertFundraiserAccount(t, 0)
 		})
 	}
 }
