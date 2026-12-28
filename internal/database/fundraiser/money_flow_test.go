@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"school-money-posix/backend/internal/database/class"
 	"school-money-posix/backend/internal/database/dbtest"
 	"school-money-posix/backend/internal/database/fundraiser"
 	"school-money-posix/backend/internal/database/user"
@@ -131,6 +132,22 @@ func (flow *moneyFlow) returnMoney(t *testing.T, amount int64) {
 	flow.assertMoneyKept(t)
 }
 
+func (flow *moneyFlow) lowerAmountPerChild(t *testing.T, amount int64) {
+	t.Helper()
+	if _, err := flow.repo.Update(t.Context(), flow.trip.ID, newFundraiser(flow.trip.ClassID, amount)); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	flow.assertMoneyKept(t)
+}
+
+func (flow *moneyFlow) removeChild(t *testing.T, childID int64) {
+	t.Helper()
+	if err := class.NewClassRepository(flow.db).RemoveChild(t.Context(), flow.trip.ClassID, childID); err != nil {
+		t.Fatalf("RemoveChild: %v", err)
+	}
+	flow.assertMoneyKept(t)
+}
+
 func (flow *moneyFlow) closeTrip(t *testing.T) {
 	t.Helper()
 	if _, err := flow.repo.Close(t.Context(), flow.trip.ID); err != nil {
@@ -208,4 +225,76 @@ func TestMoneyFlowFromTopUpToExternalTransferKeepsEveryGrosz(t *testing.T) {
 	flow.assertWallet(t, annParent, 0)
 	flow.assertWallet(t, flow.treasurer, 0)
 	flow.assertWallet(t, benParent, 3000)
+}
+
+func TestClosingRefundsSplitTheRestWithoutLosingAGrosz(t *testing.T) {
+	flow := setUpMoneyFlow(t, 300)
+	parent := flow.newUser(t)
+	ann := flow.addChild(t, parent, "Ann")
+	payers := []*model.User{parent, flow.newUser(t), flow.newUser(t)}
+	for _, payer := range payers {
+		flow.topUp(t, payer, 1000)
+		flow.pay(t, ann, payer, 100)
+	}
+
+	flow.payOut(t, 100)
+	flow.closeTrip(t)
+
+	flow.assertFundraiserAccount(t, 0)
+	flow.assertWallet(t, flow.treasurer, 100)
+	flow.assertWallet(t, payers[0], 1000-100+67)
+	flow.assertWallet(t, payers[1], 1000-100+67)
+	flow.assertWallet(t, payers[2], 1000-100+66)
+}
+
+func TestChildrenWhoLeaveGetTheirMoneyBackOnce(t *testing.T) {
+	flow := setUpMoneyFlow(t, 3000)
+	annParent, benParent, cidParent := flow.newUser(t), flow.newUser(t), flow.newUser(t)
+	ann := flow.addChild(t, annParent, "Ann")
+	ben := flow.addChild(t, benParent, "Ben")
+	cid := flow.addChild(t, cidParent, "Cid")
+	for _, paid := range []struct {
+		child  int64
+		parent *model.User
+	}{{ann, annParent}, {ben, benParent}, {cid, cidParent}} {
+		flow.topUp(t, paid.parent, 3000)
+		flow.pay(t, paid.child, paid.parent, 3000)
+	}
+
+	flow.removeChild(t, ann)
+	flow.assertWallet(t, annParent, 3000)
+	flow.assertFundraiserAccount(t, 6000)
+
+	flow.payOut(t, 2000)
+	flow.removeChild(t, ben)
+	flow.assertWallet(t, benParent, 0)
+	flow.assertFundraiserAccount(t, 4000)
+
+	flow.closeTrip(t)
+	flow.assertFundraiserAccount(t, 0)
+	flow.assertWallet(t, annParent, 3000)
+	flow.assertWallet(t, benParent, 2000)
+	flow.assertWallet(t, cidParent, 2000)
+	flow.assertWallet(t, flow.treasurer, 2000)
+}
+
+func TestLoweringTheAmountPerChildGivesTheRestBackOnClosing(t *testing.T) {
+	flow := setUpMoneyFlow(t, 5000)
+	annParent, benParent := flow.newUser(t), flow.newUser(t)
+	ann, ben := flow.addChild(t, annParent, "Ann"), flow.addChild(t, benParent, "Ben")
+	flow.topUp(t, annParent, 5000)
+	flow.topUp(t, benParent, 5000)
+	flow.pay(t, ann, annParent, 5000)
+	flow.pay(t, ben, benParent, 2000)
+
+	flow.lowerAmountPerChild(t, 3000)
+	flow.assertFundraiserAccount(t, 7000)
+	flow.pay(t, ben, benParent, 1000)
+	flow.payOut(t, 6000)
+	flow.closeTrip(t)
+
+	flow.assertFundraiserAccount(t, 0)
+	flow.assertWallet(t, flow.treasurer, 6000)
+	flow.assertWallet(t, annParent, 5000-5000+1250)
+	flow.assertWallet(t, benParent, 5000-3000+750)
 }
