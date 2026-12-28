@@ -1,12 +1,16 @@
 package fundraiser_test
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"testing"
 
+	"school-money-posix/backend/internal/database/admin"
 	"school-money-posix/backend/internal/database/class"
 	"school-money-posix/backend/internal/database/dbtest"
 	"school-money-posix/backend/internal/database/fundraiser"
+	"school-money-posix/backend/internal/database/ledger"
 	"school-money-posix/backend/internal/database/user"
 	"school-money-posix/backend/internal/database/wallet"
 	"school-money-posix/backend/internal/model"
@@ -194,6 +198,75 @@ func (flow *moneyFlow) assertMoneyKept(t *testing.T) {
 	}
 }
 
+type moneySnapshot struct {
+	balances  map[int64]int64
+	transfers int64
+	payments  int64
+	payouts   int64
+}
+
+func (flow *moneyFlow) snapshot(t *testing.T) moneySnapshot {
+	t.Helper()
+	var accounts []model.Account
+	if err := flow.db.Order("id").Find(&accounts).Error; err != nil {
+		t.Fatalf("list accounts: %v", err)
+	}
+	balances := make(map[int64]int64, len(accounts))
+	for _, account := range accounts {
+		balances[account.ID] = account.Balance
+	}
+	return moneySnapshot{
+		balances:  balances,
+		transfers: count(t, flow.db, "transfers"),
+		payments:  count(t, flow.db, "fundraiser_payments"),
+		payouts:   count(t, flow.db, "fundraiser_payouts"),
+	}
+}
+
+func (flow *moneyFlow) assertMovesNothing(t *testing.T, operation string, want error, run func() error) {
+	t.Helper()
+	before := flow.snapshot(t)
+	if err := run(); !errors.Is(err, want) {
+		t.Fatalf("%s = %v, want %v", operation, err, want)
+	}
+	after := flow.snapshot(t)
+	if !maps.Equal(after.balances, before.balances) || after.transfers != before.transfers || after.payments != before.payments || after.payouts != before.payouts {
+		t.Fatalf("%s changed the money: %+v, want %+v", operation, after, before)
+	}
+	flow.assertMoneyKept(t)
+}
+
+type moneyOperation struct {
+	name string
+	run  func() error
+}
+
+func (flow *moneyFlow) fundraiserOperations(t *testing.T, childID int64, payer *model.User) []moneyOperation {
+	ctx := t.Context()
+	return []moneyOperation{
+		{"Pay", func() error {
+			_, err := flow.repo.Pay(ctx, payParams(flow.trip, childID, payer.ID, 1000))
+			return err
+		}},
+		{"Withdraw", func() error {
+			_, err := flow.repo.Withdraw(ctx, flow.withdrawParams(childID, payer))
+			return err
+		}},
+		{"CreatePayout", func() error {
+			_, err := flow.repo.CreatePayout(ctx, flow.payoutParams(1000))
+			return err
+		}},
+		{"CreateReturn", func() error {
+			_, err := flow.repo.CreateReturn(ctx, flow.payoutParams(1000))
+			return err
+		}},
+		{"Close", func() error {
+			_, err := flow.repo.Close(ctx, flow.trip.ID)
+			return err
+		}},
+	}
+}
+
 func TestMoneyFlowFromTopUpToExternalTransferKeepsEveryGrosz(t *testing.T) {
 	flow := setUpMoneyFlow(t, 4500)
 	annParent, benParent := flow.newUser(t), flow.newUser(t)
@@ -297,4 +370,78 @@ func TestLoweringTheAmountPerChildGivesTheRestBackOnClosing(t *testing.T) {
 	flow.assertWallet(t, flow.treasurer, 6000)
 	flow.assertWallet(t, annParent, 5000-5000+1250)
 	flow.assertWallet(t, benParent, 5000-3000+750)
+}
+
+func TestFailedMoneyOperationsMoveNothing(t *testing.T) {
+	flow := setUpMoneyFlow(t, 4500)
+	parent := flow.newUser(t)
+	ann := flow.addChild(t, parent, "Ann")
+	ctx := t.Context()
+	flow.topUp(t, parent, 3000)
+
+	flow.assertMovesNothing(t, "Pay more than the child owes", fundraiser.ErrOverpayment, func() error {
+		_, err := flow.repo.Pay(ctx, payParams(flow.trip, ann, parent.ID, 5000))
+		return err
+	})
+	flow.assertMovesNothing(t, "Pay more than the wallet holds", ledger.ErrInsufficientFunds, func() error {
+		_, err := flow.repo.Pay(ctx, payParams(flow.trip, ann, parent.ID, 4000))
+		return err
+	})
+	flow.pay(t, ann, parent, 3000)
+	flow.assertMovesNothing(t, "CreatePayout above the balance", ledger.ErrInsufficientFunds, func() error {
+		_, err := flow.repo.CreatePayout(ctx, flow.payoutParams(4000))
+		return err
+	})
+	flow.payOut(t, 1000)
+	flow.assertMovesNothing(t, "CreateReturn above what was paid out", fundraiser.ErrReturnExceedsPaidOut, func() error {
+		_, err := flow.repo.CreateReturn(ctx, flow.payoutParams(2000))
+		return err
+	})
+	flow.assertMovesNothing(t, "Withdraw while money is paid out", fundraiser.ErrMoneyPaidOut, func() error {
+		_, err := flow.repo.Withdraw(ctx, flow.withdrawParams(ann, parent))
+		return err
+	})
+	flow.assertMovesNothing(t, "TransferToExternalAccount without an external account", wallet.ErrNoExternalAccount, func() error {
+		_, err := flow.wallets.TransferToExternalAccount(ctx, parent.ID, 1, "Rent")
+		return err
+	})
+	flow.addExternalAccount(t, parent)
+	flow.assertMovesNothing(t, "TransferToExternalAccount above the balance", ledger.ErrInsufficientFunds, func() error {
+		_, err := flow.wallets.TransferToExternalAccount(ctx, parent.ID, 1, "Rent")
+		return err
+	})
+	flow.addExternalAccount(t, flow.treasurer)
+	flow.sendOut(t, flow.treasurer, 1000)
+	flow.assertMovesNothing(t, "CreateReturn above the treasurer's wallet", ledger.ErrInsufficientFunds, func() error {
+		_, err := flow.repo.CreateReturn(ctx, flow.payoutParams(1000))
+		return err
+	})
+}
+
+func TestBlockedAndClosedFundraisersMoveNoMoney(t *testing.T) {
+	flow := setUpMoneyFlow(t, 4500)
+	parent, moderator := flow.newUser(t), flow.newUser(t)
+	ann := flow.addChild(t, parent, "Ann")
+	flow.topUp(t, parent, 10000)
+	flow.pay(t, ann, parent, 2000)
+	admins := admin.NewAdminRepository(flow.db)
+
+	if err := admins.BlockFundraiser(t.Context(), flow.trip.ID, moderator.ID, "Unclear goal"); err != nil {
+		t.Fatalf("BlockFundraiser: %v", err)
+	}
+	for _, operation := range flow.fundraiserOperations(t, ann, parent) {
+		flow.assertMovesNothing(t, operation.name+" while blocked", fundraiser.ErrBlocked, operation.run)
+	}
+	if err := admins.UnblockFundraiser(t.Context(), flow.trip.ID, moderator.ID, "Goal explained"); err != nil {
+		t.Fatalf("UnblockFundraiser: %v", err)
+	}
+
+	flow.closeTrip(t)
+	flow.assertWallet(t, parent, 10000)
+	for _, operation := range flow.fundraiserOperations(t, ann, parent) {
+		flow.assertMovesNothing(t, operation.name+" after closing", fundraiser.ErrClosed, operation.run)
+	}
+	flow.assertMovesNothing(t, "RemoveChild after closing", nil, func() error {
+		return class.NewClassRepository(flow.db).RemoveChild(t.Context(), flow.trip.ClassID, ann)
+	})
 }
