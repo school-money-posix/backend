@@ -441,6 +441,45 @@ func TestFailedMoneyOperationsMoveNothing(t *testing.T) {
 	})
 }
 
+func TestZeroAndNegativeAmountsMoveNothing(t *testing.T) {
+	flow := setUpMoneyFlow(t, 4500)
+	parent := flow.newUser(t)
+	ann := flow.addChild(t, parent, "Ann")
+	ctx := t.Context()
+	flow.addExternalAccount(t, parent)
+	flow.topUp(t, parent, 5000)
+	flow.pay(t, ann, parent, 2000)
+	flow.payOut(t, 1000)
+
+	for _, amount := range []int64{0, -500} {
+		operations := []moneyOperation{
+			{"Deposit", func() error {
+				_, err := flow.wallets.Deposit(ctx, parent.ID, amount, "Wallet top-up", "BLIK")
+				return err
+			}},
+			{"TransferToExternalAccount", func() error {
+				_, err := flow.wallets.TransferToExternalAccount(ctx, parent.ID, amount, "Rent")
+				return err
+			}},
+			{"Pay", func() error {
+				_, err := flow.repo.Pay(ctx, payParams(flow.trip, ann, parent.ID, amount))
+				return err
+			}},
+			{"CreatePayout", func() error {
+				_, err := flow.repo.CreatePayout(ctx, flow.payoutParams(amount))
+				return err
+			}},
+			{"CreateReturn", func() error {
+				_, err := flow.repo.CreateReturn(ctx, flow.payoutParams(amount))
+				return err
+			}},
+		}
+		for _, operation := range operations {
+			flow.assertMovesNothing(t, fmt.Sprintf("%s of %d", operation.name, amount), ledger.ErrInvalidAmount, operation.run)
+		}
+	}
+}
+
 func TestBlockedAndClosedFundraisersMoveNoMoney(t *testing.T) {
 	flow := setUpMoneyFlow(t, 4500)
 	parent, moderator := flow.newUser(t), flow.newUser(t)
