@@ -4,6 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"school-money-posix/backend/internal/database/admin"
@@ -290,6 +293,30 @@ func (flow *moneyFlow) fundraiserOperations(t *testing.T, childID int64, payer *
 	}
 }
 
+var refusals = []error{
+	fundraiser.ErrClosed,
+	fundraiser.ErrAlreadyPaid,
+	fundraiser.ErrOverpayment,
+	fundraiser.ErrNothingToWithdraw,
+	fundraiser.ErrMoneyPaidOut,
+	fundraiser.ErrReturnExceedsPaidOut,
+	fundraiser.ErrChildNotInClass,
+	ledger.ErrInsufficientFunds,
+}
+
+func succeededOrRefused(t *testing.T, operation string, err error) bool {
+	if err == nil {
+		return true
+	}
+	for _, refusal := range refusals {
+		if errors.Is(err, refusal) {
+			return false
+		}
+	}
+	t.Errorf("%s = %v, want it to succeed or be refused", operation, err)
+	return false
+}
+
 func TestMoneyFlowFromTopUpToExternalTransferKeepsEveryGrosz(t *testing.T) {
 	flow := setUpMoneyFlow(t, 4500)
 	annParent, benParent := flow.newUser(t), flow.newUser(t)
@@ -477,6 +504,105 @@ func TestZeroAndNegativeAmountsMoveNothing(t *testing.T) {
 		for _, operation := range operations {
 			flow.assertMovesNothing(t, fmt.Sprintf("%s of %d", operation.name, amount), ledger.ErrInvalidAmount, operation.run)
 		}
+	}
+}
+
+func TestConcurrentMoneyOperationsKeepTheMoney(t *testing.T) {
+	for _, closeAfter := range []int64{0, 5, 10, 15, 20, math.MaxInt64} {
+		name := fmt.Sprintf("closing after %d operations", closeAfter)
+		if closeAfter == math.MaxInt64 {
+			name = "closing after all operations"
+		}
+		t.Run(name, func(t *testing.T) {
+			flow := setUpMoneyFlow(t, 3000)
+			parents := make([]*model.User, 4)
+			children := make([]int64, len(parents))
+			for i := range parents {
+				parents[i] = flow.newUser(t)
+				children[i] = flow.addChild(t, parents[i], fmt.Sprintf("Kid%d", i))
+				flow.addExternalAccount(t, parents[i])
+				flow.topUp(t, parents[i], 4000)
+			}
+			ctx := t.Context()
+			var sentOut, finished atomic.Int64
+			mayClose := make(chan struct{})
+			if closeAfter == 0 {
+				close(mayClose)
+			}
+			countFinished := func() {
+				if finished.Add(1) == closeAfter {
+					close(mayClose)
+				}
+			}
+			finish := func(operation string, err error) bool {
+				countFinished()
+				return succeededOrRefused(t, operation, err)
+			}
+			var workers sync.WaitGroup
+
+			for i, parent := range parents {
+				workers.Go(func() {
+					pay := func(childID, amount int64) {
+						_, err := flow.repo.Pay(ctx, payParams(flow.trip, childID, parent.ID, amount))
+						finish("Pay", err)
+					}
+					pay(children[i], 1000)
+					pay(children[(i+1)%len(children)], 500)
+					_, err := flow.repo.Withdraw(ctx, flow.withdrawParams(children[i], parent))
+					finish("Withdraw", err)
+					pay(children[i], 3000)
+				})
+				workers.Go(func() {
+					for range 2 {
+						_, err := flow.wallets.TransferToExternalAccount(ctx, parent.ID, 1500, "Rent")
+						if finish("TransferToExternalAccount", err) {
+							sentOut.Add(1500)
+						}
+					}
+				})
+			}
+			workers.Go(func() {
+				for _, amount := range []int64{1000, -500, 2000, -1500} {
+					var err error
+					if amount > 0 {
+						_, err = flow.repo.CreatePayout(ctx, flow.payoutParams(amount))
+					} else {
+						_, err = flow.repo.CreateReturn(ctx, flow.payoutParams(-amount))
+					}
+					finish("CreatePayout or CreateReturn", err)
+				}
+			})
+			workers.Go(func() {
+				for _, childID := range children[:2] {
+					if err := class.NewClassRepository(flow.db).RemoveChild(ctx, flow.trip.ClassID, childID); err != nil {
+						t.Errorf("RemoveChild: %v", err)
+					}
+					countFinished()
+				}
+			})
+			othersDone := make(chan struct{})
+			go func() {
+				workers.Wait()
+				close(othersDone)
+			}()
+			select {
+			case <-mayClose:
+			case <-othersDone:
+			}
+			_, closeErr := flow.repo.Close(ctx, flow.trip.ID)
+			<-othersDone
+			if closeErr != nil {
+				t.Fatalf("Close: %v", closeErr)
+			}
+
+			flow.sentOut = sentOut.Load()
+			flow.assertMoneyKept(t)
+			trip := flow.shownTrip(t)
+			if trip.ClosedAt == nil {
+				t.Fatalf("fundraiser is still open after closing")
+			}
+			flow.assertWallet(t, flow.treasurer, trip.PaidOutAmount)
+		})
 	}
 }
 
