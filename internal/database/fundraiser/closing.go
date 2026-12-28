@@ -27,6 +27,9 @@ func (repo *fundraiserRepository) Close(ctx context.Context, id int64) (*fundrai
 		if err != nil {
 			return err
 		}
+		if err := lockPayerWallets(ctx, tx, payments); err != nil {
+			return err
+		}
 
 		for _, refund := range splitBalance(account.Balance, payments) {
 			_, err := transferBackToPayers(ctx, tx, fundraiser, refund.child, []payerAmount{refund.payer}, reasonClosing)

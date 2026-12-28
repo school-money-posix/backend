@@ -426,6 +426,9 @@ func RefundRemovedChild(ctx context.Context, tx *gorm.DB, classID, childID int64
 	if err != nil {
 		return err
 	}
+	if err := lockPayerWallets(ctx, tx, payments); err != nil {
+		return err
+	}
 
 	paymentsOfFundraiser := make(map[int64][]fundraisermodel.Payment)
 	for _, payment := range payments {
@@ -440,6 +443,21 @@ func RefundRemovedChild(ctx context.Context, tx *gorm.DB, classID, childID int64
 		}
 	}
 	return nil
+}
+
+func lockPayerWallets(ctx context.Context, tx *gorm.DB, payments []fundraisermodel.Payment) error {
+	if len(payments) == 0 {
+		return nil
+	}
+	walletIDs := make([]int64, 0, len(payments))
+	for _, payment := range payments {
+		walletIDs = append(walletIDs, payment.PayerWalletID())
+	}
+	_, err := gorm.G[model.Account](tx, clause.Locking{Strength: clause.LockingStrengthUpdate}).
+		Where("id IN ?", walletIDs).
+		Order("id").
+		Find(ctx)
+	return err
 }
 
 func findPayments(ctx context.Context, tx *gorm.DB, query string, args ...any) ([]fundraisermodel.Payment, error) {
